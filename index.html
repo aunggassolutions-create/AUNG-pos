@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s17</title>
+  <title>AUNG Gas Solutions POS v24-s18</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1281,12 +1281,24 @@
     }
 
     // =========================================================================
-    // 2. TAB 1: ရောင်းချမှု
+    // 2. TAB 1: ရောင်းချမှု (NO INTERRUPTING POPUP — EXPLICIT AUNG OWN OPTION)
     // =========================================================================
     function viewSale() {
       const app = $('#app');
       app.replaceChildren();
-      const dl = h('datalist', { id: 'pl' }, products.map(p => h('option', { value: p.name })));
+      const usedOwnIds = new Set(lines.filter(l => l.ownFillId).map(l => l.ownFillId));
+      const availFills = liveOwnGasFills().filter(x => !usedOwnIds.has(x.id));
+      const virtualOwnProds = availFills.map(f => ({
+        id: 'ownfill_' + f.id,
+        name: 'Gas (' + f.label + ')',
+        cat: 'LPG ဓာတ်ငွေ့',
+        unit: 'viss',
+        gas: 'viss',
+        ownFill: f
+      }));
+      const allSaleChoices = [...virtualOwnProds, ...products];
+
+      const dl = h('datalist', { id: 'pl' }, allSaleChoices.map(p => h('option', { value: p.name })));
       const cl = h('datalist', { id: 'cl' }, customers().map(c => h('option', { value: c.name })));
       const pn = h('input', { list: 'pl', placeholder: 'ပစ္စည်းနာမည် ရိုက်ပါ / ရွေးပါ', autocomplete: 'off' });
       const qty = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'ပမာဏ' });
@@ -1295,10 +1307,14 @@
       const foc = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
 
       pn.onchange = () => {
-        const p = products.find(x => x.name === pn.value);
+        const p = allSaleChoices.find(x => x.name === pn.value);
         if (p) {
           un.value = p.unit;
-          if (p.sellPrice > 0 && !pr.value) pr.value = p.sellPrice;
+          if (p.ownFill) {
+            qty.value = String(p.ownFill.viss);
+          } else if (p.sellPrice > 0 && !pr.value) {
+            pr.value = p.sellPrice;
+          }
         }
       };
 
@@ -1366,7 +1382,7 @@
       };
 
       const addLine = async () => {
-        const p = products.find(x => x.name === pn.value.trim()), q = parseFloat(qty.value), pc = parseFloat(pr.value), f = foc.checked;
+        const p = allSaleChoices.find(x => x.name === pn.value.trim()), q = parseFloat(qty.value), pc = parseFloat(pr.value), f = foc.checked;
         if (!p) return note(msg, 'ပစ္စည်းစာရင်းထဲက ပစ္စည်းကို ရွေးပါ။ မရှိရင် "ပစ္စည်းများ" မှာ အရင်ထည့်ပါ။');
         if (!(q > 0)) return note(msg, 'ပမာဏကို 0 ထက်ကြီးအောင် ထည့်ပါ။');
         if (!f && (isNaN(pc) || pc < 0)) return note(msg, 'ဈေးနှုန်းကို မှန်ကန်အောင် ထည့်ပါ (0 သို့မဟုတ် အထက်)။');
@@ -1379,28 +1395,10 @@
             if (q + inCart > st && !(await uiConfirm('"' + p.name + '" လက်ကျန် ' + Math.round(st * 100) / 100 + ' ' + p.unit + ' ပဲ ရှိတယ်။ ဆက်ထည့်မလား?'))) return;
           }
         }
-        let chosenOwnFill = null;
-        if (p.gas === 'viss') {
-          const usedIds = new Set(lines.filter(l => l.ownFillId).map(l => l.ownFillId));
-          const availFills = liveOwnGasFills().filter(x => !usedIds.has(x.id));
-          if (availFills.length) {
-            const matchFill = availFills.find(x => Math.abs(Number(x.viss) - g) < 0.05) || availFills[0];
-            const choice = await uiPrompt(
-              'ဆိုင်ပိုင်အိုးအပြည့် (' + availFills.map(x => x.label).join(', ') + ') အသင့်ရှိနေပါသည်။\nဘယ်အိုးမှ ထုတ်ပေးမလဲ? (နံပါတ်ရိုက်ပါ)\n\n' +
-              '1 = ဆိုင်ပိုင်အိုး (' + matchFill.label + ') မှ ပေးမည် (ပိဿာအိုးမှ မနှုတ်ဘဲ ဆိုင်ပိုင်အိုး +1 မှတ်မည်)\n' +
-              '2 = ပုံမှန် ပိဿာဖြည့်အိုးမှ ချိန်ပေးမည်',
-              Math.abs(Number(matchFill.viss) - g) < 0.05 ? '1' : '2',
-              'number'
-            );
-            if (choice === null) return;
-            if (String(choice).trim() === '1') {
-              chosenOwnFill = matchFill;
-            }
-          }
-        }
+        const chosenOwnFill = p.ownFill || null;
         const buyPriceAtSale = (!p.gas && p.o2 !== 'refill') ? (Number(p.buyPrice) || 0) : 0;
         lines.push({
-          pid: p.id, name: chosenOwnFill ? (p.name + ' [' + chosenOwnFill.label + ']') : p.name,
+          pid: p.id, name: p.name,
           qty: q, unit: un.value, price: isNaN(pc) ? 0 : pc, foc: f || pc === 0,
           gasViss: g, gasRole: p.gas || null,
           ownFillId: chosenOwnFill ? chosenOwnFill.id : null,
@@ -2802,7 +2800,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s17 (Flexible AUNG Own Gas Pool + O2 Rental)';
+    const APP_VER = 'v24-s18 (No Auto-Popup on Gas Sale + Explicit AUNG Own Selection)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4820,7 +4818,7 @@
     }
 
     // =========================================================================
-    // 9. TAB 9: O2 DELIVERY
+    // 9. TAB 9: O2 DELIVERY (NO INTERRUPTING POPUP — OPTIONAL SOURCE DROPDOWN)
     // =========================================================================
     let selectedSiteKey = '';
 
@@ -4977,6 +4975,20 @@
       const dGasIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'Gas အလုံးရေ (ဥပမာ 1)' });
       const dGasVissIn = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'Gas ပိဿာ (ဥပမာ 5 သို့ 10)' });
 
+      const availFills = liveOwnGasFills();
+      const gasSourceSel = h('select', {},
+        h('option', { value: 'viss_cyl' }, 'ပုံမှန် ပိဿာဖြည့်အိုးမှ ဖြည့်ပို့မည်'),
+        ...availFills.map(f => h('option', { value: f.id }, 'ဆိုင်ပိုင်အိုး (' + f.label + ') မှ တိုက်ရိုက်ပို့မည်'))
+      );
+      gasSourceSel.onchange = () => {
+        const chosen = availFills.find(x => x.id === gasSourceSel.value);
+        if (chosen) {
+          if (!dGasIn.value) dGasIn.value = '1';
+          dGasVissIn.value = String(chosen.viss);
+          calcPreview();
+        }
+      };
+
       const e40FacIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'စက်ရုံ 40L အခွံ' });
       const e47FacIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'စက်ရုံ 47L အခွံ' });
       const e40OwnIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'အပိုင် 40L အခွံ' });
@@ -5045,8 +5057,11 @@
           const existingCust = customers().find(x => x.key === ck(siteName));
           const canonicalSite = existingCust ? existingCust.name : siteName;
           const isBackdate = isPast(dk);
+          const chosenSiteOwnFill = (dgasViss > 0 && gasSourceSel.value !== 'viss_cyl')
+            ? availFills.find(x => x.id === gasSourceSel.value) || null
+            : null;
 
-          const gasDesc = (dgas > 0 || dgasViss > 0) ? (', Gas(' + dgas + ' လုံး / ' + r2(dgasViss) + ' viss)') : '';
+          const gasDesc = (dgas > 0 || dgasViss > 0) ? (', Gas(' + dgas + ' လုံး / ' + r2(dgasViss) + ' viss' + (chosenSiteOwnFill ? ' · ' + chosenSiteOwnFill.label : '') + ')') : '';
           const confirmMsg = 'O2 Delivery မှတ်တမ်းတင်မည် (' + canonicalSite + ' · ' + fmtLogDate(dk) + ')\n' +
             '• အပြည့်ပို့: စက်ရုံ40L(' + df40 + '), စက်ရုံ47L(' + df47 + '), အပိုင်40L(' + down40 + ')' + gasDesc + '\n' +
             '• အခွံပြန်ယူ: စက်ရုံ40L(' + ef40 + '), စက်ရုံ47L(' + ef47 + '), အပိုင်40L(' + eown40 + ')' + (egas > 0 ? ', Gas(' + egas + ' လုံး)' : '') +
@@ -5058,25 +5073,10 @@
           try {
             const pend = { g: {}, o: {} }, ov = { closed: {}, added: [], ops: [] };
             let gasAlloc = null;
-            let chosenSiteOwnFill = null;
-            if (dgasViss > 0 && !isBackdate) {
-              const availFills = liveOwnGasFills();
-              if (availFills.length) {
-                const matchFill = availFills.find(x => Math.abs(Number(x.viss) - dgasViss) < 0.05) || availFills[0];
-                const ch = await uiPrompt(
-                  'ဆိုင်ပိုင် Gas အိုးအပြည့် (' + availFills.map(x => x.label).join(', ') + ') အသင့်ရှိနေပါသည်။\nဘယ်အိုးမှ ပို့မလဲ? (နံပါတ်ရိုက်ပါ)\n\n' +
-                  '1 = ဆိုင်ပိုင်အိုး (' + matchFill.label + ') မှ ပို့မည် (ပိဿာအိုးမှ မနှုတ်ဘဲ ဆိုင်ပိုင်အိုး +1 မှတ်မည်)\n' +
-                  '2 = ပုံမှန် ပိဿာဖြည့်အိုးမှ ဖြည့်ပို့မည်',
-                  Math.abs(Number(matchFill.viss) - dgasViss) < 0.05 ? '1' : '2',
-                  'number'
-                );
-                if (ch === null) { saveDelivBtn.disabled = false; return; }
-                if (String(ch).trim() === '1') {
-                  chosenSiteOwnFill = matchFill;
-                  gasAlloc = [{ cyl: null, viss: dgasViss, ownFillId: matchFill.id }];
-                }
-              }
-              if (!chosenSiteOwnFill) {
+            if (dgasViss > 0) {
+              if (chosenSiteOwnFill) {
+                gasAlloc = [{ cyl: null, viss: dgasViss, ownFillId: chosenSiteOwnFill.id }];
+              } else if (!isBackdate) {
                 gasAlloc = await allocLine('gas', { gasRole: 'viss', gasViss: dgasViss }, pend.g, ov);
               }
             }
@@ -5320,7 +5320,8 @@
             h('div', { class: 'row' },
               h('div', {}, h('label', {}, 'Gas အိုး အလုံးရေ (Cyls)'), dGasIn),
               h('div', {}, h('label', {}, 'Gas ပိဿာ (Viss — ဥပမာ 5, 10)'), dGasVissIn)
-            )
+            ),
+            availFills.length ? h('div', { style: 'margin-top:4px' }, h('label', {}, 'Gas အိုး ရွေးချယ်မှု'), gasSourceSel) : ''
           ),
           h('div', { style: 'margin-top:8px;padding:8px;background:#F8FAFC;border:1px solid var(--ln);border-radius:7px' },
             h('b', { style: 'font-size:13.5px' }, '၂။ အခွံပြန်ယူ (Empty Picked Up)'),
