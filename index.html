@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s21</title>
+  <title>AUNG Gas Solutions POS v24-s22</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -522,7 +522,8 @@
     let cfg = {
       usable: 28.5, cans: 7, nominal: 29.3, low: 2, lowO2: 20, canMin: 197, canMax: 203,
       o2Rates: { '40L': 19500, '47L': 23500, 'over40': 25000, '40L_own': 19500 },
-      motherCap: 55, motherConfirmed: false, rent2026: 750000, rent2027: null
+      motherCap: 55, motherConfirmed: false, rent2026: 750000, rent2027: null,
+      delivWayRate: 300
     };
     let products = [], sales = [], lines = [], saleId = uuid(), saving = false, tab = 1;
     let lockedMonths = [], reopenLog = [], rollingSnapshots = [];
@@ -810,6 +811,14 @@
     };
     const groundO2 = () => stk.filter(e => e.type === 'orecv').reduce((a, e) => a + e.qty, 0) - stk.filter(e => e.type === 'ocyl').length;
 
+    // Helper: Collect known delivery rider names from past sales & delivery records
+    const deliveryStaffList = () => {
+      const names = new Map();
+      sales.forEach(s => { if (s.delivBy) names.set(ck(s.delivBy), s.delivBy.trim()); });
+      cf.filter(e => e.type === 'deliv_way' && !e.voided && e.staff).forEach(e => names.set(ck(e.staff), e.staff.trim()));
+      return Array.from(names.values()).sort((a, b) => a.localeCompare(b));
+    };
+
     function pickAgentModal(title, subtitle, allowNeg = false) {
       return new Promise(res => {
         const bg = h('div', { class: 'modal-bg' });
@@ -1088,6 +1097,7 @@
         line('ရက်စွဲ', d.toLocaleDateString('en-GB') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })),
         line('ဘောင်ချာ', '#' + s.id.slice(-6).toUpperCase()),
         s.cust ? line('Customer Name', s.cust) : '',
+        s.delivBy ? line('Delivery', s.delivBy) : '',
         s.tag ? line('အမှတ်အသား', s.tag) : '',
         h('div', { class: 'dd' }),
         ...s.lines.map(l => h('div', { class: 'it' },
@@ -1198,7 +1208,7 @@
           class: 'msg',
           style: 'background:#FFF3E8;color:#9A4308;display:flex;justify-content:space-between;align-items:center;gap:8px'
         },
-          h('span', {}, 'COD (ငွေမရသေး) · ' + dkey(s.at) + ' ' + tm(s.at) + (s.cust ? ' · ' + s.cust : '') + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(stotal(s))),
+          h('span', {}, 'COD (ငွေမရသေး) · ' + dkey(s.at) + ' ' + tm(s.at) + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(stotal(s))),
           h('button', { style: 'padding:6px 10px;white-space:nowrap', onclick: () => viewSettle(s.id) }, 'ငွေရပြီ')
         ));
       });
@@ -1270,7 +1280,7 @@
         h('button', { class: 'n', onclick: () => viewSale() }, '← နောက်သို့'),
         h('div', { class: 'card', style: 'margin-top:8px' },
           h('b', {}, 'လာယူ/ငွေရပြီ — ယနေ့စာရင်းထဲ သွင်းရန်'),
-          h('div', {}, dkey(s.at) + ' ' + tm(s.at) + (s.tag ? ' · [' + s.tag + ']' : '') + (s.cust ? ' · ' + s.cust : '')),
+          h('div', {}, dkey(s.at) + ' ' + tm(s.at) + (s.tag ? ' · [' + s.tag + ']' : '') + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '')),
           ...s.lines.map(l => h('div', { class: 'li' }, h('span', {}, l.name + ' × ' + l.qty + ' ' + l.unit), h('b', {}, l.foc ? 'FOC' : money(amt(l))))),
           h('div', { class: 'tot' }, 'စုစုပေါင်း ' + money(total)),
           h('small', {}, 'မှတ်ချက်: Gas အိုးထဲက နှုတ်ပြီးသားမို့ ထပ်မနှုတ်တော့ဘဲ ဒီနေ့ အရောင်းနှင့် ငွေစာရင်းထဲ တိုက်ရိုက်ထည့်ပေးပါမယ်။'),
@@ -1281,7 +1291,7 @@
     }
 
     // =========================================================================
-    // 2. TAB 1: ရောင်းချမှု (NO INTERRUPTING POPUP — EXPLICIT AUNG OWN OPTION)
+    // 2. TAB 1: ရောင်းချမှု (COD RIDER NAME + RECEIPT + WAY TRACKING)
     // =========================================================================
     function viewSale() {
       const app = $('#app');
@@ -1300,6 +1310,7 @@
 
       const dl = h('datalist', { id: 'pl' }, allSaleChoices.map(p => h('option', { value: p.name })));
       const cl = h('datalist', { id: 'cl' }, customers().map(c => h('option', { value: c.name })));
+      const rdl = h('datalist', { id: 'rider-dl' }, deliveryStaffList().map(r => h('option', { value: r })));
       const pn = h('input', { list: 'pl', placeholder: 'ပစ္စည်းနာမည် ရိုက်ပါ / ရွေးပါ', autocomplete: 'off' });
       const qty = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'ပမာဏ' });
       const un = h('select', {}, UNITS.map(u => h('option', { value: u }, u)));
@@ -1320,6 +1331,13 @@
 
       const pay = h('select', {}, Object.entries(PAY).map(([k, v]) => h('option', { value: k }, v)).concat([h('option', { value: 'split' }, 'ခွဲရှင်း (၂ မျိုး)')]));
       const cust = h('input', { list: 'cl', placeholder: 'Customer Name (ကြွေးဆိုရင် လိုအပ်)', autocomplete: 'off', style: 'margin-top:8px' });
+      const riderIn = h('input', { list: 'rider-dl', placeholder: 'Delivery ပို့သူအမည် (ဥပမာ ကိုမျိုး၊ ဇော်ဇော်)', autocomplete: 'off' });
+      const wayInfo = h('small', { style: 'display:block;margin-top:3px;font-weight:700' }, '');
+      const riderBox = h('div', { style: 'display:none;margin-top:8px;padding:8px;background:#FFF3E8;border:1px solid #FDBA74;border-radius:7px' },
+        h('label', { style: 'margin-top:0;color:#9A4308' }, '🛵 Delivery ပို့သူအမည် (ဘောင်ချာတွင် ပေါ်ပါမည်)'),
+        riderIn,
+        wayInfo
+      );
       const tagIn = h('input', { placeholder: 'ဗူး/အိုး အမှတ်အသား (ဥပမာ အနီ ၂ ဗူး၊ ကောင်တာဘေး)', autocomplete: 'off', style: 'margin-top:8px;display:none' });
       const mk = () => h('select', {}, ['cash', 'kpay', 'wave', 'aya', 'credit'].map(k => h('option', { value: k }, PAY[k])));
       const sA = mk(), sB = mk();
@@ -1330,18 +1348,27 @@
       const pHint = h('small', { style: 'display:none;color:#9A4308' }, '');
 
       const sync = () => {
+        const orderGasViss = lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
+        const wayRate = Number(cfg.delivWayRate) || 300;
         if (pay.value === 'pending') {
           pHint.style.display = 'block';
           pHint.textContent = 'Delivery ပို့ပြီး ငွေရတဲ့အခါ "ငွေရပြီ" နှိပ်ပါ။';
+          riderBox.style.display = 'block';
+          wayInfo.style.color = orderGasViss >= 2 ? 'var(--ok)' : '#5A6B82';
+          wayInfo.textContent = orderGasViss >= 2
+            ? ('✓ Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ ပါဝင်သဖြင့် Way 1 ခေါက် (' + money(wayRate) + ') မှတ်ပေးပါမည်။')
+            : ('Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ (2 ပိဿာအောက် ဖြစ်သဖြင့် Way ခ မတွက်ပါ)။');
           tagIn.style.display = 'none';
           cust.style.display = 'block';
         } else if (pay.value === 'dropoff') {
           pHint.style.display = 'block';
           pHint.textContent = 'ဖောက်သည်စာရင်း (ကြွေး) နှင့် ငွေစာရင်းထဲ မဝင်စေဘဲ အမှတ်အသားနဲ့ သီးသန့်မှတ်ပါမယ်။ လာယူငွေရှင်းမှ အဲဒီနေ့ ရောင်းချမှုထဲ ဝင်ပါမယ်။';
+          riderBox.style.display = 'none';
           tagIn.style.display = 'block';
           cust.style.display = 'none';
         } else {
           pHint.style.display = 'none';
+          riderBox.style.display = 'none';
           tagIn.style.display = 'none';
           cust.style.display = 'block';
         }
@@ -1416,6 +1443,7 @@
         if (saving || !lines.length) return;
         const total = lines.reduce((s, l) => s + amt(l), 0), pm = pay.value;
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
+        const rider = pm === 'pending' ? riderIn.value.trim() : '';
         let parts;
         if (pm === 'split') {
           const a = parseFloat(aA.value);
@@ -1460,7 +1488,14 @@
             l.o2cyl = l.o2alloc && l.o2alloc[0] ? l.o2alloc[0].cyl : null;
             asg.push(l);
           }
-          const sale = { id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts, cust: c || null, tag: tg || null, lines: asg, total };
+          const orderGasViss = asg.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
+          const wayRate = Number(cfg.delivWayRate) || 300;
+          const isQualifyingWay = pm === 'pending' && !!rider && orderGasViss >= 2;
+          const sale = {
+            id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
+            cust: c || null, tag: tg || null, delivBy: rider || null,
+            lines: asg, total
+          };
           await run(['sales', 'gasEv', 'stk', 'cf'], 'readwrite', t => {
             t.objectStore('sales').add(sale);
             ov.ops.forEach(o => t.objectStore(o.st)[o.k](o.obj));
@@ -1472,6 +1507,13 @@
                 cfStore.add({ id: uuid(), at: at + idx + 1, type: 'shell', cust: c, qty: 1, note: fRec.label + ' (ပို့ပေး)' });
               }
             });
+            if (isQualifyingWay) {
+              cfStore.add({
+                id: uuid(), at, type: 'deliv_way', saleId,
+                staff: rider, cust: c || '', viss: orderGasViss,
+                ways: 1, rate: wayRate, amt: wayRate, paid: false
+              });
+            }
           });
           done = asg;
           if (newCust) await add('cf', { id: uuid(), at: Date.now(), type: 'cust', name: c, phone: '' });
@@ -1481,11 +1523,12 @@
           saleId = uuid();
           pay.value = 'cash';
           cust.value = '';
+          riderIn.value = '';
           tagIn.value = '';
           aA.value = '';
           sync();
           await reload();
-          note(msg, (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + 'သိမ်းပြီးပါပြီ။ ဖုန်းထဲမှာ သိမ်းထားပါတယ်။' + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
+          note(msg, (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + 'သိမ်းပြီးပါပြီ။' + (isQualifyingWay ? ' (' + rider + ' Way 1 ခေါက် မှတ်ပြီး)' : '') + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
         } catch (e) {
           if (e && e.message === 'CANCELLED') note(msg, 'ရောင်းချမှု မသိမ်းရသေးပါ (ပယ်ဖျက်လိုက်ပါသည်)။');
           else if (e && e.name === 'ConstraintError') {
@@ -1541,7 +1584,7 @@
             const who = s.tag ? ('[' + s.tag + ']') : (s.cust || '');
             const fromPrev = s.settledTodayAt && s.at < t0 ? ' (အရင်ရက်ထားခဲ့ဗူး လာယူ)' : '';
             return h('div', { class: 'li' },
-              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
+              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
               h('span', {},
                 h('b', { class: s.voided ? 'void' : '' }, money(stotal(s))), ' ',
                 (!s.voided && partsOf(s).some(x => x.m === 'pending')) ? h('button', { style: 'padding:4px 10px;font-size:13px', onclick: () => viewSettle(s.id) }, 'ငွေရပြီ') : '', ' ',
@@ -1552,9 +1595,16 @@
                     if (!(await requireAdmin('ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
                     if (!(await guardMonthLock(saleEffAt(s), msg))) return;
                     if (!(await uiConfirm('ဒီရောင်းချမှုကို ပယ်ဖျက်မလား?'))) return;
-                    s.voided = true;
-                    s.voidedAt = Date.now();
-                    try { await put('sales', s); await reload(); drawToday(); } catch (e) { await uiAlert('မပယ်ဖျက်နိုင်ပါ: ' + e.message); }
+                    const now = Date.now();
+                    await run(['sales', 'cf'], 'readwrite', t => {
+                      t.objectStore('sales').put({ ...s, voided: true, voidedAt: now });
+                      const cfStore = t.objectStore('cf');
+                      cf.filter(x => !x.voided && x.type === 'deliv_way' && x.saleId === s.id).forEach(w => {
+                        cfStore.put({ ...w, voided: true, voidedAt: now });
+                      });
+                    });
+                    await reload();
+                    drawToday();
                   }
                 }, 'ပယ်ဖျက်')
               )
@@ -1564,7 +1614,7 @@
       };
 
       app.append(
-        dl, cl, bkBanner(), ...lowBanner(), ...loanBanner(), ...pendBanner(),
+        dl, cl, rdl, bkBanner(), ...lowBanner(), ...loanBanner(), ...pendBanner(),
         h('div', { class: 'card' },
           h('label', {}, 'ပစ္စည်း'), pn,
           h('div', { class: 'row' },
@@ -1579,7 +1629,7 @@
         h('div', { class: 'card' },
           list, tot,
           h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
-          h('label', {}, 'ငွေပေးချေမှု'), pay, pHint, split, cust, tagIn,
+          h('label', {}, 'ငွေပေးချေမှု'), pay, pHint, riderBox, split, cust, tagIn,
           h('label', { style: 'display:flex;align-items:center' }, prt, 'ဘောင်ချာ print ထုတ်မည်'),
           save
         ),
@@ -1642,7 +1692,7 @@
               o2Tot !== 0 ? h('span', { class: 'tag navy' }, 'O2အိုး ' + o2Tot + ' လုံး') : '',
               cb.bal > 0.5 ? h('span', { class: 'tag red' }, 'အိုးလျော်ကြေး ' + money(cb.bal)) : ''
             ),
-            h('b', { style: 'color:' + (c.bal < -0.5 ? 'var(--red)' : c.bal > 0.5 ? 'var(--navy)' : '#8A97AB') }, money(c.bal))
+            h('b', { style: 'color:' + (c.bal < -0.5 ? 'var(--ok)' : c.bal > 0.5 ? 'var(--navy)' : '#8A97AB') }, money(c.bal))
           );
         }) : [h('small', {}, 'ဖောက်သည် မရှိသေးပါ။')]));
       };
@@ -2102,7 +2152,7 @@
     }
 
     // =========================================================================
-    // 5. TAB 3: GAS စာရင်း (INCLUDES CUSTOM-VISS OWN-CYLINDER CAN TRANSFER)
+    // 5. TAB 3: GAS စာရင်း
     // =========================================================================
     function gasBookRecon(dateKey) {
       const [a, b] = dbounds(dateKey);
@@ -2447,7 +2497,6 @@
 
       const recon = gasBookRecon(gasReconDate);
       const liveVissCyls = live.filter(c => c.role === 'viss');
-      const liveOwnCanCyls = live.filter(c => c.role === 'can' && c.isOwnCanTransfer);
       const groundBreakdown = [];
       Object.entries(agSt).forEach(([ag, s]) => {
         if (s.full > 0) groundBreakdown.push({ label: 'Full · ' + ag, desc: s.full + ' × ' + s.viss + ' viss', viss: s.full * s.viss });
@@ -2456,7 +2505,6 @@
         const rm = Math.max(rem(c), 0);
         groundBreakdown.push({ label: 'လ/က · ' + (c.agent || 'TT Gas'), desc: '1 × ' + r2(rm) + ' viss', viss: rm });
       });
-      // v24-s20: ဆိုင်ပိုင်အိုးကို ဗူးဖြည့်ပြောင်းပြီးရင် မြေပြင်လက်ကျန်ထဲ မပေါင်းတော့ပါ (Book Stock ကနေ ပြောင်းချိန်မှာ နှုတ်ပြီးသား)
       availOwnFills.forEach(f => {
         groundBreakdown.push({ label: f.label + ' (ဆိုင်ပိုင်အပြည့်အိုး)', desc: '1 × ' + r2(f.viss) + ' viss', viss: Number(f.viss) || 0 });
       });
@@ -2802,7 +2850,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s21 (Monthly Summary Tab)';
+    const APP_VER = 'v24-s22 (Monthly Summary + Delivery Way)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3095,10 +3143,10 @@
 
       const dlCsv = (name, rows) => saveBlob(name + '-' + fstamp() + '.csv', new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
       const csvSales = () => {
-        const R = [['ရက်စွဲ', 'အချိန်', 'ဘောင်ချာ', 'ငွေပေးချေမှု', 'Customer Name', 'အမှတ်အသား', 'ပစ္စည်း', 'ပမာဏ', 'ယူနစ်', 'ဈေး', 'FOC', 'ငွေ', 'ပယ်ဖျက်ပြီး']];
+        const R = [['ရက်စွဲ', 'အချိန်', 'ဘောင်ချာ', 'ငွေပေးချေမှု', 'Customer Name', 'Delivery ပို့သူ', 'အမှတ်အသား', 'ပစ္စည်း', 'ပမာဏ', 'ယူနစ်', 'ဈေး', 'FOC', 'ငွေ', 'ပယ်ဖျက်ပြီး']];
         [...sales].sort((a, b) => a.at - b.at).forEach(x => {
           const d = new Date(saleEffAt(x));
-          x.lines.forEach(l => R.push([d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), pad(d.getHours()) + ':' + pad(d.getMinutes()), x.id.slice(-6).toUpperCase(), payLabel(x), x.cust || '', x.tag || '', l.name, l.qty, l.unit, l.price, l.foc ? 'FOC' : '', amt(l), x.voided ? 'ပယ်ဖျက်ပြီး' : '']));
+          x.lines.forEach(l => R.push([d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), pad(d.getHours()) + ':' + pad(d.getMinutes()), x.id.slice(-6).toUpperCase(), payLabel(x), x.cust || '', x.delivBy || '', x.tag || '', l.name, l.qty, l.unit, l.price, l.foc ? 'FOC' : '', amt(l), x.voided ? 'ပယ်ဖျက်ပြီး' : '']));
         });
         dlCsv('sales', R);
       };
@@ -3129,7 +3177,7 @@
         onclick: () => {
           const v = { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value) };
           const o = rc; rc = v;
-          printSale({ id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', lines: [{ name: 'Gas (ပိဿာ)', qty: 5, unit: 'viss', price: 4000 }, { name: 'စမ်းသပ်ပစ္စည်း', qty: 1, unit: 'ခု', price: 0, foc: true }], parts: [{ m: 'pending', a: 20000 }] });
+          printSale({ id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', delivBy: 'ကိုမျိုး', lines: [{ name: 'Gas (ပိဿာ)', qty: 5, unit: 'viss', price: 4000 }, { name: 'စမ်းသပ်ပစ္စည်း', qty: 1, unit: 'ခု', price: 0, foc: true }], parts: [{ m: 'pending', a: 20000 }] });
           setTimeout(() => { rc = o; }, 600);
         }
       }, 'စမ်းထုတ်ကြည့်ရန်');
@@ -3199,7 +3247,7 @@
     }
 
     // =========================================================================
-    // 7. TAB 7 & 8: CASH FLOW, REPORTS & P&L
+    // 7. TAB 7 & 8: CASH FLOW, REPORTS, MONTHLY SUMMARY, P&L & DELIVERY WAY
     // =========================================================================
     const ECAT = {
       factory: 'စက်ရုံ / ကုန်ပစ္စည်းဝယ်စရိတ်',
@@ -3369,7 +3417,6 @@
       return { netRev, gasCogs, o2Cogs, prodCogs, totalCogs, grossProfit, opExp, weightVarExp, rentAlloc, rentWarn, unidGasWarn, supRates, netProfit };
     }
 
-    // v24-s21: လချုပ်စာရင်း (Monthly Summary) — ဖတ်ရုံသက်သက်၊ စာရင်းမပြောင်းပါ
     function calcMonthSummary(ym) {
       const inM = t => !!t && dkey(t).startsWith(ym);
       const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
@@ -3754,7 +3801,7 @@
 
       const row = (l, v, c) => h('div', { class: 'li' }, h('span', {}, l), h('b', { style: c ? 'color:' + c : '' }, v));
       const tr = (c1, c2, c3, c4, cls) => h('div', { class: 'tr' + (cls ? ' ' + cls : '') }, h('span', {}, ...(Array.isArray(c1) ? c1 : [c1])), h('span', {}, c2), h('span', {}, c3), h('span', {}, c4));
-      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7]].map(([t, i]) => h('button', {
+      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8]].map(([t, i]) => h('button', {
         class: i === repTab ? '' : 'n',
         style: 'padding:9px 4px;font-size:12px',
         onclick: async () => {
@@ -3775,7 +3822,7 @@
           h('div', { class: 'card' },
             h('b', {}, 'ရောင်းချမှု စာရင်း (' + sd.length + ' ကြိမ်)'),
             tr('ပစ္စည်းအမည်', 'အရေအတွက်', 'ဈေးနှုန်း', 'သင့်ငွေ', 'h'),
-            ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
+            ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
             tr('စုစုပေါင်း', '', '', num(total), 'h'),
             focN ? h('small', {}, 'FOC (လှူ/လက်ဆောင်) ' + focN + ' ခု ပါတယ်') : '',
             by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'COD (ငွေမရသေး) ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
@@ -3964,6 +4011,136 @@
             row('− ဆိုင်လခ (ခွဲဝေ)', money(ms.pnl.rentAlloc)),
             h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် / (အရှုံး)'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.netProfit)))
           )
+        ];
+      } else if (repTab === 8) {
+        // NEW: Delivery Staff Way Fee Ledger & Settlement (2 viss and above = 1 way, customizable rate)
+        const curRate = Number(cfg.delivWayRate) || 300;
+        const rateIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', value: String(curRate), style: 'max-width:160px' });
+        const saveRateBtn = h('button', {
+          class: 'n',
+          onclick: async () => {
+            if (!(await requireAdmin('Way ခ နှုန်းထား ပြင်ဆင်ခြင်း'))) return;
+            const rVal = parseFloat(rateIn.value);
+            if (isNaN(rVal) || rVal < 0) return note(msg, 'နှုန်းထား မှန်ကန်စွာ ထည့်ပါ။');
+            await put('meta', { k: 'gascfg', v: { ...cfg, delivWayRate: rVal } });
+            await reload();
+            viewReport(k, 8);
+            note(msg, 'Way ခ နှုန်းထားကို ' + money(rVal) + ' သို့ ပြောင်းလဲသိမ်းဆည်းပြီးပါပြီ။', 1);
+          }
+        }, 'နှုန်းထား သိမ်းမည်');
+
+        const allWays = cf.filter(e => e.type === 'deliv_way' && !e.voided).sort((a, b) => a.at - b.at);
+        const unpaidWays = allWays.filter(w => !w.paid);
+        const settledBatches = cf.filter(e => e.type === 'deliv_settle' && !e.voided).sort((a, b) => b.at - a.at).slice(0, 15);
+
+        // Group unpaid ways by staff name
+        const staffMap = new Map();
+        unpaidWays.forEach(w => {
+          const stKey = ck(w.staff);
+          if (!stKey) return;
+          if (!staffMap.has(stKey)) staffMap.set(stKey, { key: stKey, staff: w.staff.trim(), rows: [], totalWays: 0, totalAmt: 0 });
+          const grp = staffMap.get(stKey);
+          const wCnt = Number(w.ways) || 1;
+          const wAmt = Number(w.amt) || (wCnt * curRate);
+          grp.rows.push(w);
+          grp.totalWays += wCnt;
+          grp.totalAmt += wAmt;
+        });
+        const staffGroups = Array.from(staffMap.values()).sort((a, b) => b.totalAmt - a.totalAmt);
+        const grandUnpaidAmt = staffGroups.reduce((a, g) => a + g.totalAmt, 0);
+
+        const staffCards = staffGroups.length ? staffGroups.map(grp => {
+          const settleBtn = h('button', {
+            class: 'o',
+            style: 'margin-top:8px;padding:10px',
+            onclick: async () => {
+              if (!(await requireAdmin('Delivery Way ခ ငွေရှင်းခြင်း'))) return;
+              const ch = await uiPrompt(
+                grp.staff + ' အတွက် Way ခ စုစုပေါင်း ' + money(grp.totalAmt) + ' (' + grp.totalWays + ' ခေါက်) ရှင်းပေးမည်\n(အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)\n\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay',
+                '1', 'number'
+              );
+              const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
+              if (!pm) return;
+              const now = Date.now();
+              if (!(await guardMonthLock(now, msg))) return;
+              if (!(await uiConfirm(grp.staff + ' ကို Way ခ ' + money(grp.totalAmt) + ' (' + PAY[pm] + ') ရှင်းပြီးကြောင်း မှတ်မလား?'))) return;
+
+              const settleId = uuid();
+              await run('cf', 'readwrite', t => {
+                const os = t.objectStore('cf');
+                grp.rows.forEach(w => os.put({ ...w, paid: true, paidAt: now, settleId }));
+                os.add({
+                  id: settleId, at: now, type: 'deliv_settle',
+                  staff: grp.staff, ways: grp.totalWays, amt: grp.totalAmt, m: pm
+                });
+                if (dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && grp.totalAmt > 0) {
+                  os.add({
+                    id: uuid(), at: now + 1, type: 'exp',
+                    desc: 'Delivery Way ခ (' + grp.staff + ' · ' + grp.totalWays + ' ခေါက်)',
+                    cat: 'transport', amt: grp.totalAmt, m: pm, linkedSettleId: settleId
+                  });
+                }
+              });
+              await reload();
+              viewReport(k, 8);
+              note(msg, grp.staff + ' ၏ Way ခ ' + money(grp.totalAmt) + ' (' + PAY[pm] + ') ရှင်းပြီး အသုံးစရိတ်စာရင်းထဲ ထည့်ပြီးပါပြီ။', 1);
+            }
+          }, '✔ ' + grp.staff + ' ရှင်းပြီး (Settle · ' + money(grp.totalAmt) + ')');
+
+          return h('div', { class: 'card', style: 'border:2px solid var(--navy)' },
+            h('div', { style: 'display:flex;justify-content:space-between;align-items:center' },
+              h('b', { style: 'font-size:16px;color:var(--navy)' }, '🛵 ' + grp.staff),
+              h('span', { class: 'tag' }, 'မရှင်းရသေး · ' + grp.totalWays + ' ခေါက်')
+            ),
+            h('div', { style: 'overflow-x:auto' },
+              h('table', { class: 'st-tbl' },
+                h('thead', {}, h('tr', {},
+                  h('th', {}, 'ရက်စွဲ'),
+                  h('th', {}, 'အမည်'),
+                  h('th', {}, 'အကြိမ်ရေ'),
+                  h('th', {}, 'နှုန်းထား'),
+                  h('th', {}, 'သင့်ငွေ')
+                )),
+                h('tbody', {},
+                  ...grp.rows.map(w => h('tr', {},
+                    h('td', {}, dkey(w.at).slice(5) + ' ' + tm(w.at)),
+                    h('td', { style: 'text-align:left' }, w.staff + (w.cust ? ' (' + w.cust + ')' : '')),
+                    h('td', {}, w.ways || 1),
+                    h('td', {}, num(w.rate || curRate)),
+                    h('td', { style: 'font-weight:700' }, num(w.amt || curRate))
+                  )),
+                  h('tr', { style: 'background:#E8EEF7;font-weight:700' },
+                    h('td', { colspan: '2' }, 'Total Amount'),
+                    h('td', {}, grp.totalWays + ' ခေါက်'),
+                    h('td', {}, ''),
+                    h('td', { style: 'color:var(--org);font-size:14px' }, money(grp.totalAmt))
+                  )
+                )
+              )
+            ),
+            settleBtn
+          );
+        }) : [h('div', { class: 'card' }, h('small', {}, 'လက်ရှိ မရှင်းရသေးသော Delivery Way မှတ်တမ်း မရှိပါ။'))];
+
+        body = [
+          h('div', { class: 'card' },
+            h('b', { style: 'font-size:15.5px' }, '🛵 Delivery Way ခ သတ်မှတ်ချက် (2 ပိဿာ နှင့်အထက်)'),
+            h('small', {}, 'COD အရောင်းတွင် Gas 2 ပိဿာ နှင့်အထက် ပါဝင်ပါက Way 1 ခေါက် အဖြစ် အလိုအလျောက် တွက်ပေးပါမည်။'),
+            h('label', {}, 'လက်ရှိ ၁ ခေါက် နှုန်းထား (ကျပ် — ပြင်ဆင်နိုင်သည်)'),
+            h('div', { class: 'row', style: 'align-items:center' }, rateIn, saveRateBtn)
+          ),
+          h('div', { class: 'card', style: 'background:#FFFDF9;border-color:var(--org)' },
+            h('div', { style: 'display:flex;justify-content:space-between;align-items:center' },
+              h('b', { style: 'color:#9A4308' }, 'မရှင်းရသေးသော Way ခ စုစုပေါင်း'),
+              h('b', { style: 'font-size:18px;color:var(--org)' }, money(grandUnpaidAmt))
+            )
+          ),
+          ...staffCards,
+          settledBatches.length ? h('h2', {}, 'ရှင်းပြီး (Settled) မှတ်တမ်းများ') : '',
+          settledBatches.length ? h('div', { class: 'card' }, settledBatches.map(bItem => h('div', { class: 'li' },
+            h('span', {}, dkey(bItem.at) + ' · ', h('b', {}, bItem.staff), ' (' + bItem.ways + ' ခေါက် · ' + PAY[bItem.m] + ')', h('span', { class: 'tag ok' }, 'ရှင်းပြီး')),
+            h('b', {}, money(bItem.amt))
+          ))) : ''
         ];
       } else {
         const dPnl = calcPnL(k, false);
@@ -4911,7 +5088,7 @@
     }
 
     // =========================================================================
-    // 9. TAB 9: O2 DELIVERY (NO INTERRUPTING POPUP — OPTIONAL SOURCE DROPDOWN)
+    // 9. TAB 9: O2 DELIVERY
     // =========================================================================
     let selectedSiteKey = '';
 
