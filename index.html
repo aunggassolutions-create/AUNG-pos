@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s20</title>
+  <title>AUNG Gas Solutions POS v24-s21</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -2802,7 +2802,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s20 (Gas Book vs Ground Stock Fix)';
+    const APP_VER = 'v24-s21 (Monthly Summary Tab)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3369,6 +3369,46 @@
       return { netRev, gasCogs, o2Cogs, prodCogs, totalCogs, grossProfit, opExp, weightVarExp, rentAlloc, rentWarn, unidGasWarn, supRates, netProfit };
     }
 
+    // v24-s21: လချုပ်စာရင်း (Monthly Summary) — ဖတ်ရုံသက်သက်၊ စာရင်းမပြောင်းပါ
+    function calcMonthSummary(ym) {
+      const inM = t => !!t && dkey(t).startsWith(ym);
+      const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
+      let saleCount = 0, total = 0;
+      const items = {};
+      sales.forEach(s => {
+        if (s.voided || isDropoffUnpaid(s) || !inM(saleEffAt(s))) return;
+        saleCount++;
+        total += stotal(s);
+        partsOf(s).forEach(x => { if (x.m in by) by[x.m] += x.a; });
+        s.lines.forEach(l => {
+          const o = items[l.name] = items[l.name] || { name: l.name, qty: 0, val: 0, unit: l.unit || '' };
+          o.qty += Number(l.qty) || 0;
+          o.val += amt(l);
+        });
+      });
+      const topItems = Object.values(items).sort((a, b) => (b.val - a.val) || (b.qty - a.qty));
+      const debtIn = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+      pays.forEach(x => { if (inM(x.at) && (x.method in debtIn)) debtIn[x.method] += Number(x.amount) || 0; });
+      let o2Exp = 0, rentExp = 0, gasBuy = 0;
+      const byCat = {}, gasByAgent = {};
+      exps().forEach(e => {
+        if (!inM(e.at)) return;
+        if (e.isO2Factory || e.isO2Own) o2Exp += e.amt;
+        else if (e.isRentPayment || /ဆိုင်လခ|rent/i.test(e.desc || '')) rentExp += e.amt;
+        else byCat[e.cat] = (byCat[e.cat] || 0) + e.amt;
+      });
+      gasEv.forEach(e => {
+        if ((e.type === 'recv' || e.type === 'eswap') && !e.ground && inM(e.at) && e.cost > 0) {
+          const v = (Number(e.qty) || 0) * e.cost;
+          gasBuy += v;
+          const ag = e.agent || 'TT Gas';
+          gasByAgent[ag] = (gasByAgent[ag] || 0) + v;
+        }
+      });
+      const expTotal = o2Exp + rentExp + Object.values(byCat).reduce((a, b) => a + b, 0);
+      return { saleCount, total, by, topItems, debtIn, o2Exp, rentExp, gasBuy, gasByAgent, byCat, expTotal, pnl: calcPnL(ym, true) };
+    }
+
     let expSubTab = 1;
     function viewExp(dv, sub) {
       if (sub) expSubTab = sub;
@@ -3662,6 +3702,7 @@
     }
 
     let repTab = 1;
+    let repMonth = null;
     function viewReport(k, tb) {
       k = k || dkey(Date.now());
       if (tb) repTab = tb;
@@ -3713,11 +3754,11 @@
 
       const row = (l, v, c) => h('div', { class: 'li' }, h('span', {}, l), h('b', { style: c ? 'color:' + c : '' }, v));
       const tr = (c1, c2, c3, c4, cls) => h('div', { class: 'tr' + (cls ? ' ' + cls : '') }, h('span', {}, ...(Array.isArray(c1) ? c1 : [c1])), h('span', {}, c2), h('span', {}, c3), h('span', {}, c4));
-      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6]].map(([t, i]) => h('button', {
+      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7]].map(([t, i]) => h('button', {
         class: i === repTab ? '' : 'n',
         style: 'padding:9px 4px;font-size:12px',
         onclick: async () => {
-          if ([2, 5, 6].includes(i) && !(await requireAdmin(t + ' ကြည့်ရှုခြင်း'))) return;
+          if ([2, 5, 6, 7].includes(i) && !(await requireAdmin(t + ' ကြည့်ရှုခြင်း'))) return;
           viewReport(k, i);
         }
       }, t)));
@@ -3872,6 +3913,56 @@
             h('label', {}, 'ပစ္စည်းလက်ကျန် စစ်ဆေးမှု'), stCheck,
             h('label', {}, 'မှတ်ချက်'), closeNote,
             closeDayBtn
+          )
+        ];
+      } else if (repTab === 7) {
+        const ym = repMonth || k.slice(0, 7);
+        const ms = calcMonthSummary(ym);
+        const mi = h('input', { type: 'month', value: ym });
+        mi.onchange = () => { if (mi.value) { repMonth = mi.value; viewReport(k, 7); } };
+        const topShow = ms.topItems.slice(0, 15);
+        const catRows = Object.keys(ECAT).filter(c => ms.byCat[c]).map(c => row(ECAT[c], money(ms.byCat[c])));
+        const agentRows = Object.keys(ms.gasByAgent).map(ag => row('  ' + ag, money(ms.gasByAgent[ag])));
+        const dbt = ms.debtIn.cash + ms.debtIn.kpay + ms.debtIn.wave + ms.debtIn.aya;
+        body = [
+          h('div', { class: 'card' },
+            h('b', { style: 'font-size:16px' }, 'လချုပ်စာရင်း (Monthly Summary)'),
+            h('label', {}, 'လ ရွေးပါ'), mi,
+            h('small', {}, 'ဖတ်ကြည့်ရုံသာ ဖြစ်ပြီး စာရင်းများကို မပြောင်းလဲပါ။')
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၁။ တစ်လစာ အရောင်းငွေ (' + ms.saleCount + ' ကြိမ်)'),
+            row('ငွေသား', money(ms.by.cash)),
+            row('KPay', money(ms.by.kpay)),
+            row('Wave', money(ms.by.wave)),
+            row('AyA', money(ms.by.aya)),
+            row('အကြွေး (ယူထားသည်)', money(ms.by.credit)),
+            ms.by.pending > 0 ? row('COD (ငွေမရသေး)', money(ms.by.pending)) : '',
+            h('div', { class: 'li', style: 'border-top:1px solid var(--ln)' }, h('b', {}, 'စုစုပေါင်း အရောင်း'), h('b', {}, money(ms.total))),
+            row('ကြွေးပြန်ရငွေ (ဒီလအတွင်း)', money(dbt))
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၂။ ရောင်းအားအကောင်းဆုံး ပစ္စည်းများ'),
+            ...(topShow.length ? topShow.map((o, i) => row((i === 0 ? '🏆 ' : (i + 1) + '. ') + o.name, o.qty + ' ' + o.unit + ' · ' + money(o.val))) : [h('small', {}, 'ဒီလ ရောင်းချမှု မရှိပါ။')]),
+            ms.topItems.length > topShow.length ? h('small', {}, 'နောက်ထပ် ' + (ms.topItems.length - topShow.length) + ' မျိုး ရှိပါသေးသည်') : ''
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၃။ တစ်လစာ ကုန်ကျစရိတ်'),
+            row('O2 အတွက် (စက်ရုံ / ကိုယ်ပိုင်အိုး)', money(ms.o2Exp)),
+            row('Gas ဝယ်ယူမှု (Agent)', money(ms.gasBuy)),
+            ...agentRows,
+            ...catRows,
+            ms.rentExp > 0 ? row('ဆိုင်လခ', money(ms.rentExp)) : '',
+            h('div', { class: 'li', style: 'border-top:1px solid var(--ln)' }, h('b', {}, 'စရိတ်စာရင်းထဲက စုစုပေါင်း'), h('b', {}, money(ms.expTotal))),
+            h('small', {}, 'Gas ဝယ်ယူမှုကို Gas စာရင်း (လက်ခံမှတ်တမ်း) ကနေ ယူထားလို့ စရိတ်စာရင်းစုစုပေါင်းထဲ မပါပါ။')
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၄။ အရှုံး/အမြတ် (P&L)'),
+            row('အရောင်းဝင်ငွေ (Net Revenue)', money(ms.pnl.netRev)),
+            row('− ကုန်ကျတန်ဖိုး (Gas + O2 + ပစ္စည်း)', money(ms.pnl.totalCogs)),
+            row('− လည်ပတ်စရိတ်', money(ms.pnl.opExp)),
+            row('− ဆိုင်လခ (ခွဲဝေ)', money(ms.pnl.rentAlloc)),
+            h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် / (အရှုံး)'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.netProfit)))
           )
         ];
       } else {
