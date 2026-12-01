@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s19</title>
+  <title>AUNG Gas Solutions POS v24-s20</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -2119,7 +2119,7 @@
           if (e.at >= afterPrev && e.at < a) {
             const v = AGENTS[e.agent] ? AGENTS[e.agent].viss : cfg.usable;
             if ((e.type === 'recv' || e.type === 'eswap') && !e.ground) delta += (e.actualViss > 0 ? e.actualViss : e.qty * v);
-            if (e.type === 'cyl' && e.role === 'can' && !e.fromMain) delta -= e.cap;
+            if (e.type === 'cyl' && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) delta -= e.cap;
             if (e.type === 'gas_ret_viss') delta += (e.viss || 0);
           }
         });
@@ -2135,7 +2135,7 @@
           if (e.at < a) {
             const av = AGENTS[e.agent] ? AGENTS[e.agent].viss : cfg.usable;
             if (e.type === 'recv' || e.type === 'eswap') v += (e.actualViss > 0 ? e.actualViss : e.qty * av);
-            if (e.type === 'cyl' && e.role === 'can' && !e.fromMain) v -= e.cap;
+            if (e.type === 'cyl' && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) v -= e.cap;
             if (e.type === 'gas_ret_viss') v += (e.viss || 0);
           }
         });
@@ -2173,7 +2173,7 @@
       let canSwapViss = 0;
       const canSwapDetails = [];
       gasEv.forEach(e => {
-        if (e.at >= a && e.at <= b && e.type === 'cyl' && e.role === 'can' && !e.fromMain) {
+        if (e.at >= a && e.at <= b && e.type === 'cyl' && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) {
           canSwapViss += e.cap;
           canSwapDetails.push((e.agent || 'TT Gas') + ' (' + e.cap + ' viss)');
         }
@@ -2456,10 +2456,7 @@
         const rm = Math.max(rem(c), 0);
         groundBreakdown.push({ label: 'လ/က · ' + (c.agent || 'TT Gas'), desc: '1 × ' + r2(rm) + ' viss', viss: rm });
       });
-      liveOwnCanCyls.forEach(c => {
-        const rm = Math.max(rem(c), 0);
-        groundBreakdown.push({ label: (c.agent || 'AUNG Own') + ' (ဗူးဖြည့်အိုး)', desc: 'ကျန် ' + r2(rm) + ' viss', viss: rm });
-      });
+      // v24-s20: ဆိုင်ပိုင်အိုးကို ဗူးဖြည့်ပြောင်းပြီးရင် မြေပြင်လက်ကျန်ထဲ မပေါင်းတော့ပါ (Book Stock ကနေ ပြောင်းချိန်မှာ နှုတ်ပြီးသား)
       availOwnFills.forEach(f => {
         groundBreakdown.push({ label: f.label + ' (ဆိုင်ပိုင်အပြည့်အိုး)', desc: '1 × ' + r2(f.viss) + ' viss', viss: Number(f.viss) || 0 });
       });
@@ -2805,7 +2802,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s19 (Allow Overpayment / Advance Payment on Customer)';
+    const APP_VER = 'v24-s20 (Gas Book vs Ground Stock Fix)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
