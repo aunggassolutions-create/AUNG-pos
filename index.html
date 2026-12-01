@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s18</title>
+  <title>AUNG Gas Solutions POS v24-s19</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1718,10 +1718,13 @@
         onclick: async () => {
           const a = parseFloat(am.value);
           if (!(a > 0)) return note(msg, 'ပမာဏ ထည့်ပါ။');
-          if (a > c.bal + 0.5) return note(msg, 'ကြွေးကျန် ' + money(c.bal) + ' ထက် မများရပါ။');
           const at = stampAt(pd_.value);
           if (!(await guardMonthLock(at, msg))) return;
-          if (!(await uiConfirm(c.name + ' ဆီက ' + money(a) + ' (' + PAY[me.value] + ') ရတာ မှတ်မလား?'))) return;
+          const extra = a - c.bal;
+          const qMsg = extra > 0.5
+            ? c.name + ' ဆီက ' + money(a) + ' (' + PAY[me.value] + ') ရတာ မှတ်မလား?\n\n(လက်ရှိကြွေးကျန် ' + money(c.bal) + ' ကို ရှင်းပြီး ပိုငွေ ' + money(extra) + ' ကို ကြိုတင်ပေးငွေ/ပိုငွေ အဖြစ် မှတ်ထားပါမည်)'
+            : c.name + ' ဆီက ' + money(a) + ' (' + PAY[me.value] + ') ရတာ မှတ်မလား?';
+          if (!(await uiConfirm(qMsg))) return;
           pay.disabled = true;
           try {
             await add('pays', { id: uuid(), at, cust: c.name, amount: a, method: me.value });
@@ -1878,12 +1881,14 @@
         h('div', { class: 'card', style: 'margin-top:8px' },
           h('b', { style: 'font-size:18px' }, c.name),
           h('div', {}, c.phone || 'ဖုန်းမရှိ'),
-          h('div', { class: 'tot', style: 'text-align:left;color:' + (c.bal < -0.5 ? 'var(--red)' : 'var(--navy)') }, 'ကြွေးကျန် ' + money(c.bal)),
+          h('div', { class: 'tot', style: 'text-align:left;color:' + (c.bal < -0.5 ? 'var(--ok)' : 'var(--navy)') },
+            c.bal < -0.5 ? ('ကြိုတင်ပေးငွေ / ပိုငွေ ' + money(Math.abs(c.bal))) : ('ကြွေးကျန် ' + money(c.bal))
+          ),
           h('small', {}, 'ကြွေးယူ ' + money(c.cr) + ' · ပြန်ပေး ' + money(c.pd)),
           h('div', { class: 'row', style: 'margin-top:6px' }, ph, obB)
         ),
         msg,
-        c.bal > 0.5 ? h('div', { class: 'card' }, h('b', {}, 'ငွေရှင်းရန်'), am, me, h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), pd_), pay, allB) : '',
+        h('div', { class: 'card' }, h('b', {}, 'ငွေရှင်းရန် / ကြိုတင်ငွေလက်ခံရန်'), am, me, h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), pd_), pay, c.bal > 0.5 ? allB : ''),
         h('div', { class: 'card' },
           h('b', {}, 'ဖောက်သည်လက်ဝယ်ရှိ Oxygen (O2) အိုးလက်ကျန်'),
           h('div', { class: 'row', style: 'margin:6px 0;text-align:center' },
@@ -2800,7 +2805,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s18 (No Auto-Popup on Gas Sale + Explicit AUNG Own Selection)';
+    const APP_VER = 'v24-s19 (Allow Overpayment / Advance Payment on Customer)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
