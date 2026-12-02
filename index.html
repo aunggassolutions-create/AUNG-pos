@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s22</title>
+  <title>AUNG Gas Solutions POS v24-s23</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -237,7 +237,7 @@
   </style>
 </head>
 <body>
-  <div id="splash">
+    <div id="splash" class="hide">
     <svg width="260" height="125" viewBox="0 0 320 155" xmlns="http://www.w3.org/2000/svg">
       <text x="160" y="88" text-anchor="middle" font-family="Impact,'Arial Black',system-ui,sans-serif" font-weight="900" font-size="94" letter-spacing="2" fill="#0B1F3A">AUNG</text>
       <text x="160" y="135" text-anchor="middle" font-family="'Arial Narrow','Helvetica Neue',Arial,sans-serif" font-weight="800" font-size="40" letter-spacing="-0.5" fill="#E86A12">Gas Solutions</text>
@@ -270,11 +270,20 @@
   <div id="rcpt"></div>
 
   <script>
+    window.onerror = function (msg, url, line) {
+      const app = document.getElementById('app');
+      if (app) {
+        const d = document.createElement('div');
+        d.className = 'msg e';
+        d.textContent = 'Error (line ' + line + '): ' + msg;
+        app.prepend(d);
+      }
+    };
     const hideSplash = () => {
       const sp = document.getElementById('splash');
       if (sp) sp.classList.add('hide');
     };
-    setTimeout(hideSplash, 750);
+    setTimeout(hideSplash, 400);
 
     const $ = s => document.querySelector(s);
     const h = (t, a = {}, ...c) => {
@@ -290,6 +299,14 @@
     const money = n => Math.round(n).toLocaleString('en-US') + ' ကျပ်';
     const uuid = () => crypto.randomUUID ? crypto.randomUUID() : 's' + Date.now() + Math.random().toString(36).slice(2);
     const AUTO_EXP_EFFECTIVE_DATE = '2026-11-26';
+
+    // Convert decimal viss (e.g., 11.50) to Myanmar Viss + Kyatthar (1 viss = 100 kyatthar)
+    const fmtVissKyatthar = v => {
+      const totalKyatthar = Math.round((Number(v) || 0) * 100);
+      const vissPart = Math.floor(totalKyatthar / 100);
+      const kyatPart = totalKyatthar % 100;
+      return vissPart + ' ပိဿာ ' + String(kyatPart).padStart(2, '0') + ' ကျပ်သား';
+    };
 
     const CATS = ['LPG ဓာတ်ငွေ့', 'LPG အိုး/ဗူး', 'အောက်ဆီဂျင်', 'မီးဖို', 'Regulator/Valve', 'ဆက်စပ်ပစ္စည်း'];
     const UNITS = ['ခု', 'ဗူး', 'အိုး', 'kg', 'viss'];
@@ -811,7 +828,6 @@
     };
     const groundO2 = () => stk.filter(e => e.type === 'orecv').reduce((a, e) => a + e.qty, 0) - stk.filter(e => e.type === 'ocyl').length;
 
-    // Helper: Collect known delivery rider names from past sales & delivery records
     const deliveryStaffList = () => {
       const names = new Map();
       sales.forEach(s => { if (s.delivBy) names.set(ck(s.delivBy), s.delivBy.trim()); });
@@ -1090,6 +1106,18 @@
       const R = $('#rcpt'), d = new Date(saleEffAt(s));
       R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
       const line = (a, b, c) => h('div', { class: 'r' + (c ? ' ' + c : '') }, h('span', {}, a), h('span', {}, b));
+
+      // Calculate Cylinder Empty Weight + Gas Weight + Total Weight in Viss & Kyatthar if cylinderWeight > 0
+      const emptyWt = Number(s.cylinderWeight) || 0;
+      const gasWt = s.lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
+      const weightSlipNodes = (emptyWt > 0 && gasWt > 0) ? [
+        h('div', { class: 'dd' }),
+        line('အိုးခွံအလေးချိန်', fmtVissKyatthar(emptyWt), 'b'),
+        line('Gas အလေးချိန်', fmtVissKyatthar(gasWt), 'b'),
+        line('စုစုပေါင်းအလေးချိန်', fmtVissKyatthar(emptyWt + gasWt), 'b'),
+        h('div', { class: 'c', style: 'font-size:0.85em;margin-top:4px' }, 'လူကြီးမင်း ဝယ်ယူသော Gas အလေးချိန်\nပြည့်/မပြည့် ချိန်တွယ်ယူနိုင်ပါသည်')
+      ] : [];
+
       R.replaceChildren(
         h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
         rc.head ? h('div', { class: 'c' }, rc.head) : '',
@@ -1108,6 +1136,7 @@
         line('စုစုပေါင်း', money(stotal(s)), 'tt'),
         h('div', { class: 'dd' }),
         ...partsOf(s).map(x => line((PAY[x.m] || x.m) + (x.m === 'credit' ? ' (ကြွေးကျန်)' : ''), Math.round(x.a).toLocaleString('en-US'))),
+        ...weightSlipNodes,
         h('div', { class: 'dd' }),
         h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
       );
@@ -1291,7 +1320,7 @@
     }
 
     // =========================================================================
-    // 2. TAB 1: ရောင်းချမှု (COD RIDER NAME + RECEIPT + WAY TRACKING)
+    // 2. TAB 1: ရောင်းချမှု (CYLINDER EMPTY WEIGHT VISS+KYATTHAR + COD RIDER)
     // =========================================================================
     function viewSale() {
       const app = $('#app');
@@ -1317,6 +1346,15 @@
       const pr = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'ဈေး (တစ်ယူနစ်)' });
       const foc = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
 
+      // Cylinder Empty Weight input (auto-shown when Gas Viss is in cart or selected)
+      const cylWtIn = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'ဥပမာ 11.50 (မထည့်လည်းရ)' });
+      const cylWtPreview = h('small', { style: 'display:block;margin-top:4px;color:var(--navy);font-weight:700' }, '');
+      const cylWtBox = h('div', { style: 'display:none;margin-top:8px;padding:8px;background:#E8EEF7;border:1px solid #B6C5DC;border-radius:7px' },
+        h('label', { style: 'margin-top:0;color:var(--navy)' }, '⚖️ အိုးခွံအလေးချိန် (ပိဿာ — ဘောင်ချာတွင် ပိဿာ/ကျပ်သားဖြင့် ပေါ်ပါမည်)'),
+        cylWtIn,
+        cylWtPreview
+      );
+
       pn.onchange = () => {
         const p = allSaleChoices.find(x => x.name === pn.value);
         if (p) {
@@ -1327,6 +1365,7 @@
             pr.value = p.sellPrice;
           }
         }
+        sync();
       };
 
       const pay = h('select', {}, Object.entries(PAY).map(([k, v]) => h('option', { value: k }, v)).concat([h('option', { value: 'split' }, 'ခွဲရှင်း (၂ မျိုး)')]));
@@ -1349,6 +1388,20 @@
 
       const sync = () => {
         const orderGasViss = lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
+        const selProd = allSaleChoices.find(x => x.name === pn.value.trim());
+        const showCylWt = orderGasViss > 0 || (selProd && selProd.gas === 'viss');
+        cylWtBox.style.display = showCylWt ? 'block' : 'none';
+        if (showCylWt) {
+          const ew = parseFloat(cylWtIn.value) || 0;
+          if (ew > 0 && orderGasViss > 0) {
+            cylWtPreview.textContent = 'အိုးခွံ: ' + fmtVissKyatthar(ew) + ' + Gas: ' + fmtVissKyatthar(orderGasViss) + ' = စုစုပေါင်း: ' + fmtVissKyatthar(ew + orderGasViss);
+          } else if (ew > 0) {
+            cylWtPreview.textContent = 'အိုးခွံအလေးချိန်: ' + fmtVissKyatthar(ew);
+          } else {
+            cylWtPreview.textContent = '';
+          }
+        }
+
         const wayRate = Number(cfg.delivWayRate) || 300;
         if (pay.value === 'pending') {
           pHint.style.display = 'block';
@@ -1376,7 +1429,7 @@
         split.style.display = sp ? 'block' : 'none';
         bInfo.textContent = 'ကျန်ငွေ: ' + money(Math.max(tt - a, 0)) + (a > tt ? ' (ပမာဏ များနေပါတယ်)' : '');
       };
-      pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
+      pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync; cylWtIn.oninput = sync;
 
       const prt = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
       try { prt.checked = localStorage.getItem('prt') === '1'; } catch (e) {}
@@ -1444,6 +1497,8 @@
         const total = lines.reduce((s, l) => s + amt(l), 0), pm = pay.value;
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
         const rider = pm === 'pending' ? riderIn.value.trim() : '';
+        const cylWtVal = parseFloat(cylWtIn.value);
+        const cylinderWeight = (!isNaN(cylWtVal) && cylWtVal > 0) ? cylWtVal : null;
         let parts;
         if (pm === 'split') {
           const a = parseFloat(aA.value);
@@ -1494,6 +1549,7 @@
           const sale = {
             id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
             cust: c || null, tag: tg || null, delivBy: rider || null,
+            cylinderWeight: (orderGasViss > 0 && cylinderWeight) ? cylinderWeight : null,
             lines: asg, total
           };
           await run(['sales', 'gasEv', 'stk', 'cf'], 'readwrite', t => {
@@ -1524,6 +1580,7 @@
           pay.value = 'cash';
           cust.value = '';
           riderIn.value = '';
+          cylWtIn.value = '';
           tagIn.value = '';
           aA.value = '';
           sync();
@@ -1583,8 +1640,9 @@
             const effT = saleEffAt(s);
             const who = s.tag ? ('[' + s.tag + ']') : (s.cust || '');
             const fromPrev = s.settledTodayAt && s.at < t0 ? ' (အရင်ရက်ထားခဲ့ဗူး လာယူ)' : '';
+            const wtBadge = s.cylinderWeight ? (' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight)) : '';
             return h('div', { class: 'li' },
-              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
+              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
               h('span', {},
                 h('b', { class: s.voided ? 'void' : '' }, money(stotal(s))), ' ',
                 (!s.voided && partsOf(s).some(x => x.m === 'pending')) ? h('button', { style: 'padding:4px 10px;font-size:13px', onclick: () => viewSettle(s.id) }, 'ငွေရပြီ') : '', ' ',
@@ -1628,6 +1686,7 @@
         msg,
         h('div', { class: 'card' },
           list, tot,
+          cylWtBox,
           h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
           h('label', {}, 'ငွေပေးချေမှု'), pay, pHint, riderBox, split, cust, tagIn,
           h('label', { style: 'display:flex;align-items:center' }, prt, 'ဘောင်ချာ print ထုတ်မည်'),
@@ -1967,7 +2026,11 @@
         obs.length ? h('div', { class: 'card' }, h('b', {}, 'ကြွေးအဟောင်း (စတင်)'), ...obs.map(e => h('div', { class: 'li' }, h('small', {}, sd_(e.at) + (e.note ? ' · ' + e.note : '')), h('b', {}, money(e.amt))))) : '',
         h('h2', {}, 'ဝယ်ယူခဲ့တာများ'),
         h('div', { class: 'card' }, cs.length ? cs.map(x => h('div', { class: 'li', style: 'align-items:flex-start' },
-          h('span', { class: x.voided ? 'void' : '' }, sd_(x.at) + (x.voided ? ' (ပယ်ဖျက်ပြီး)' : ''), ...x.lines.map(l => h('div', {}, h('small', {}, l.name + ' × ' + l.qty + ' ' + l.unit + (l.foc ? ' (FOC)' : ' @ ' + Math.round(l.price).toLocaleString('en-US')))))),
+          h('span', { class: x.voided ? 'void' : '' },
+            sd_(x.at) + (x.voided ? ' (ပယ်ဖျက်ပြီး)' : ''),
+            x.cylinderWeight ? h('div', {}, h('small', { style: 'color:var(--navy);font-weight:700' }, '⚖️ အိုးခွံ: ' + fmtVissKyatthar(x.cylinderWeight))) : '',
+            ...x.lines.map(l => h('div', {}, h('small', {}, l.name + ' × ' + l.qty + ' ' + l.unit + (l.foc ? ' (FOC)' : ' @ ' + Math.round(l.price).toLocaleString('en-US')))))
+          ),
           h('span', { style: 'text-align:right' },
             h('b', { class: x.voided ? 'void' : '' }, money(stotal(x))),
             creditOf(x) > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'ကြွေး ' + money(creditOf(x)))) : '',
@@ -2850,7 +2913,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s22 (Monthly Summary + Delivery Way)';
+    const APP_VER = 'v24-s23 (Cylinder Weight Viss+Kyatthar on Receipt)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3143,10 +3206,10 @@
 
       const dlCsv = (name, rows) => saveBlob(name + '-' + fstamp() + '.csv', new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
       const csvSales = () => {
-        const R = [['ရက်စွဲ', 'အချိန်', 'ဘောင်ချာ', 'ငွေပေးချေမှု', 'Customer Name', 'Delivery ပို့သူ', 'အမှတ်အသား', 'ပစ္စည်း', 'ပမာဏ', 'ယူနစ်', 'ဈေး', 'FOC', 'ငွေ', 'ပယ်ဖျက်ပြီး']];
+        const R = [['ရက်စွဲ', 'အချိန်', 'ဘောင်ချာ', 'ငွေပေးချေမှု', 'Customer Name', 'Delivery ပို့သူ', 'အိုးခွံအလေးချိန် (viss)', 'အမှတ်အသား', 'ပစ္စည်း', 'ပမာဏ', 'ယူနစ်', 'ဈေး', 'FOC', 'ငွေ', 'ပယ်ဖျက်ပြီး']];
         [...sales].sort((a, b) => a.at - b.at).forEach(x => {
           const d = new Date(saleEffAt(x));
-          x.lines.forEach(l => R.push([d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), pad(d.getHours()) + ':' + pad(d.getMinutes()), x.id.slice(-6).toUpperCase(), payLabel(x), x.cust || '', x.delivBy || '', x.tag || '', l.name, l.qty, l.unit, l.price, l.foc ? 'FOC' : '', amt(l), x.voided ? 'ပယ်ဖျက်ပြီး' : '']));
+          x.lines.forEach(l => R.push([d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()), pad(d.getHours()) + ':' + pad(d.getMinutes()), x.id.slice(-6).toUpperCase(), payLabel(x), x.cust || '', x.delivBy || '', x.cylinderWeight || '', x.tag || '', l.name, l.qty, l.unit, l.price, l.foc ? 'FOC' : '', amt(l), x.voided ? 'ပယ်ဖျက်ပြီး' : '']));
         });
         dlCsv('sales', R);
       };
@@ -3177,7 +3240,7 @@
         onclick: () => {
           const v = { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value) };
           const o = rc; rc = v;
-          printSale({ id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', delivBy: 'ကိုမျိုး', lines: [{ name: 'Gas (ပိဿာ)', qty: 5, unit: 'viss', price: 4000 }, { name: 'စမ်းသပ်ပစ္စည်း', qty: 1, unit: 'ခု', price: 0, foc: true }], parts: [{ m: 'pending', a: 20000 }] });
+          printSale({ id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', delivBy: 'ကိုမျိုး', cylinderWeight: 11.5, lines: [{ name: 'Gas (ပိဿာ)', qty: 10, unit: 'viss', price: 4000, gasViss: 10 }], parts: [{ m: 'pending', a: 40000 }] });
           setTimeout(() => { rc = o; }, 600);
         }
       }, 'စမ်းထုတ်ကြည့်ရန်');
@@ -3822,7 +3885,7 @@
           h('div', { class: 'card' },
             h('b', {}, 'ရောင်းချမှု စာရင်း (' + sd.length + ' ကြိမ်)'),
             tr('ပစ္စည်းအမည်', 'အရေအတွက်', 'ဈေးနှုန်း', 'သင့်ငွေ', 'h'),
-            ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
+            ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + (s.cylinderWeight ? ' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight) : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
             tr('စုစုပေါင်း', '', '', num(total), 'h'),
             focN ? h('small', {}, 'FOC (လှူ/လက်ဆောင်) ' + focN + ' ခု ပါတယ်') : '',
             by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'COD (ငွေမရသေး) ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
@@ -4013,7 +4076,6 @@
           )
         ];
       } else if (repTab === 8) {
-        // NEW: Delivery Staff Way Fee Ledger & Settlement (2 viss and above = 1 way, customizable rate)
         const curRate = Number(cfg.delivWayRate) || 300;
         const rateIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', value: String(curRate), style: 'max-width:160px' });
         const saveRateBtn = h('button', {
@@ -4033,7 +4095,6 @@
         const unpaidWays = allWays.filter(w => !w.paid);
         const settledBatches = cf.filter(e => e.type === 'deliv_settle' && !e.voided).sort((a, b) => b.at - a.at).slice(0, 15);
 
-        // Group unpaid ways by staff name
         const staffMap = new Map();
         unpaidWays.forEach(w => {
           const stKey = ck(w.staff);
@@ -5657,6 +5718,7 @@
 
     async function bootApp() {
       try {
+        show(1);
         db = await open();
         await seed();
         await ensureGas();
