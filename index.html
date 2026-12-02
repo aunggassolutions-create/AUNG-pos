@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s24</title>
+  <title>AUNG Gas Solutions POS v24-s24.1</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1509,7 +1509,7 @@
           }
         }
         const rawCylWt = parseFloat(cylWtIn.value);
-        const lineCylWeight = (p.gas === 'viss' && !isNaN(rawCylWt) && rawCylWt > 0) ? rawCylWeight : null;
+        const lineCylWeight = (p.gas === 'viss' && !isNaN(rawCylWt) && rawCylWt > 0) ? rawCylWt : null;
         const chosenOwnFill = p.ownFill || null;
         const buyPriceAtSale = (!p.gas && p.o2 !== 'refill') ? (Number(p.buyPrice) || 0) : 0;
         lines.push({
@@ -2951,7 +2951,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s24 (Per-Cylinder Weight Viss+Kyatthar)';
+    const APP_VER = 'v24-s24.1 (Fix: add-line error when cylinder weight entered)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
