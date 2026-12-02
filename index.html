@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s23</title>
+  <title>AUNG Gas Solutions POS v24-s24</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1107,16 +1107,36 @@
       R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
       const line = (a, b, c) => h('div', { class: 'r' + (c ? ' ' + c : '') }, h('span', {}, a), h('span', {}, b));
 
-      // Calculate Cylinder Empty Weight + Gas Weight + Total Weight in Viss & Kyatthar if cylinderWeight > 0
-      const emptyWt = Number(s.cylinderWeight) || 0;
-      const gasWt = s.lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
-      const weightSlipNodes = (emptyWt > 0 && gasWt > 0) ? [
-        h('div', { class: 'dd' }),
-        line('အိုးခွံအလေးချိန်', fmtVissKyatthar(emptyWt), 'b'),
-        line('Gas အလေးချိန်', fmtVissKyatthar(gasWt), 'b'),
-        line('စုစုပေါင်းအလေးချိန်', fmtVissKyatthar(emptyWt + gasWt), 'b'),
-        h('div', { class: 'c', style: 'font-size:0.85em;margin-top:4px' }, 'လူကြီးမင်း ဝယ်ယူသော Gas အလေးချိန်\nပြည့်/မပြည့် ချိန်တွယ်ယူနိုင်ပါသည်')
-      ] : [];
+      // Per-cylinder empty weight + gas weight + total weight breakdown (supports multiple Gas cylinders on 1 receipt)
+      const weightedGasLines = s.lines.filter(l => (Number(l.cylinderWeight) || 0) > 0 && (Number(l.gasViss) || 0) > 0);
+      const legacyEmptyWt = Number(s.cylinderWeight) || 0;
+      const legacyGasWt = s.lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
+
+      let weightSlipNodes = [];
+      if (weightedGasLines.length > 0) {
+        weightedGasLines.forEach((wl, idx) => {
+          const ew = Number(wl.cylinderWeight) || 0;
+          const gw = Number(wl.gasViss) || 0;
+          weightSlipNodes.push(
+            h('div', { class: 'dd' }),
+            weightedGasLines.length > 1 ? h('div', { class: 'nm' }, '[အိုး ' + (idx + 1) + ']') : '',
+            line('အိုးခွံအလေးချိန်', fmtVissKyatthar(ew), 'b'),
+            line('Gas အလေးချိန်', fmtVissKyatthar(gw), 'b'),
+            line('စုစုပေါင်းအလေးချိန်', fmtVissKyatthar(ew + gw), 'b')
+          );
+        });
+        weightSlipNodes.push(
+          h('div', { class: 'c', style: 'font-size:0.85em;margin-top:4px' }, 'လူကြီးမင်း ဝယ်ယူသော Gas အလေးချိန်\nပြည့်/မပြည့် ချိန်တွယ်ယူနိုင်ပါသည်')
+        );
+      } else if (legacyEmptyWt > 0 && legacyGasWt > 0) {
+        weightSlipNodes = [
+          h('div', { class: 'dd' }),
+          line('အိုးခွံအလေးချိန်', fmtVissKyatthar(legacyEmptyWt), 'b'),
+          line('Gas အလေးချိန်', fmtVissKyatthar(legacyGasWt), 'b'),
+          line('စုစုပေါင်းအလေးချိန်', fmtVissKyatthar(legacyEmptyWt + legacyGasWt), 'b'),
+          h('div', { class: 'c', style: 'font-size:0.85em;margin-top:4px' }, 'လူကြီးမင်း ဝယ်ယူသော Gas အလေးချိန်\nပြည့်/မပြည့် ချိန်တွယ်ယူနိုင်ပါသည်')
+        ];
+      }
 
       R.replaceChildren(
         h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
@@ -1346,14 +1366,33 @@
       const pr = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'ဈေး (တစ်ယူနစ်)' });
       const foc = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
 
-      // Cylinder Empty Weight input (auto-shown when Gas Viss is in cart or selected)
-      const cylWtIn = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'ဥပမာ 11.50 (မထည့်လည်းရ)' });
+      // Per-cylinder Empty Weight input inside the Add-Line card (auto-shown when Gas Viss is selected)
+      const cylWtIn = h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', placeholder: 'ဥပမာ 3.50 သို့ 11.50 (မထည့်လည်းရ)' });
       const cylWtPreview = h('small', { style: 'display:block;margin-top:4px;color:var(--navy);font-weight:700' }, '');
       const cylWtBox = h('div', { style: 'display:none;margin-top:8px;padding:8px;background:#E8EEF7;border:1px solid #B6C5DC;border-radius:7px' },
-        h('label', { style: 'margin-top:0;color:var(--navy)' }, '⚖️ အိုးခွံအလေးချိန် (ပိဿာ — ဘောင်ချာတွင် ပိဿာ/ကျပ်သားဖြင့် ပေါ်ပါမည်)'),
+        h('label', { style: 'margin-top:0;color:var(--navy)' }, '⚖️ ဒီအိုးရဲ့ အိုးခွံအလေးချိန် (ပိဿာ — ဘောင်ချာတွင် ပိဿာ/ကျပ်သားဖြင့် ပေါ်ပါမည်)'),
         cylWtIn,
         cylWtPreview
       );
+
+      const updateCylWtPreview = () => {
+        const p = allSaleChoices.find(x => x.name === pn.value.trim());
+        const showBox = !!(p && p.gas === 'viss');
+        cylWtBox.style.display = showBox ? 'block' : 'none';
+        if (!showBox) {
+          cylWtPreview.textContent = '';
+          return;
+        }
+        const ew = parseFloat(cylWtIn.value) || 0;
+        const gq = parseFloat(qty.value) || 0;
+        if (ew > 0 && gq > 0) {
+          cylWtPreview.textContent = 'အိုးခွံ: ' + fmtVissKyatthar(ew) + ' + Gas: ' + fmtVissKyatthar(gq) + ' = စုစုပေါင်း: ' + fmtVissKyatthar(ew + gq);
+        } else if (ew > 0) {
+          cylWtPreview.textContent = 'အိုးခွံအလေးချိန်: ' + fmtVissKyatthar(ew);
+        } else {
+          cylWtPreview.textContent = '';
+        }
+      };
 
       pn.onchange = () => {
         const p = allSaleChoices.find(x => x.name === pn.value);
@@ -1365,8 +1404,11 @@
             pr.value = p.sellPrice;
           }
         }
-        sync();
+        updateCylWtPreview();
       };
+      pn.oninput = updateCylWtPreview;
+      qty.oninput = updateCylWtPreview;
+      cylWtIn.oninput = updateCylWtPreview;
 
       const pay = h('select', {}, Object.entries(PAY).map(([k, v]) => h('option', { value: k }, v)).concat([h('option', { value: 'split' }, 'ခွဲရှင်း (၂ မျိုး)')]));
       const cust = h('input', { list: 'cl', placeholder: 'Customer Name (ကြွေးဆိုရင် လိုအပ်)', autocomplete: 'off', style: 'margin-top:8px' });
@@ -1388,20 +1430,6 @@
 
       const sync = () => {
         const orderGasViss = lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
-        const selProd = allSaleChoices.find(x => x.name === pn.value.trim());
-        const showCylWt = orderGasViss > 0 || (selProd && selProd.gas === 'viss');
-        cylWtBox.style.display = showCylWt ? 'block' : 'none';
-        if (showCylWt) {
-          const ew = parseFloat(cylWtIn.value) || 0;
-          if (ew > 0 && orderGasViss > 0) {
-            cylWtPreview.textContent = 'အိုးခွံ: ' + fmtVissKyatthar(ew) + ' + Gas: ' + fmtVissKyatthar(orderGasViss) + ' = စုစုပေါင်း: ' + fmtVissKyatthar(ew + orderGasViss);
-          } else if (ew > 0) {
-            cylWtPreview.textContent = 'အိုးခွံအလေးချိန်: ' + fmtVissKyatthar(ew);
-          } else {
-            cylWtPreview.textContent = '';
-          }
-        }
-
         const wayRate = Number(cfg.delivWayRate) || 300;
         if (pay.value === 'pending') {
           pHint.style.display = 'block';
@@ -1429,7 +1457,7 @@
         split.style.display = sp ? 'block' : 'none';
         bInfo.textContent = 'ကျန်ငွေ: ' + money(Math.max(tt - a, 0)) + (a > tt ? ' (ပမာဏ များနေပါတယ်)' : '');
       };
-      pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync; cylWtIn.oninput = sync;
+      pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
 
       const prt = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
       try { prt.checked = localStorage.getItem('prt') === '1'; } catch (e) {}
@@ -1453,7 +1481,12 @@
 
       const draw = () => {
         list.replaceChildren(...lines.map((l, i) => h('div', { class: 'li' },
-          h('span', {}, l.name + ' × ' + l.qty + ' ' + l.unit + (l.foc ? '' : ' @ ' + money(l.price)), l.foc ? h('span', { class: 'tag' }, 'FOC') : '', l.gasViss ? ' (Gas ' + (Math.round(l.gasViss * 100) / 100) + ' ပိဿာ)' : ''),
+          h('span', {},
+            l.name + ' × ' + l.qty + ' ' + l.unit + (l.foc ? '' : ' @ ' + money(l.price)),
+            l.foc ? h('span', { class: 'tag' }, 'FOC') : '',
+            l.gasViss ? ' (Gas ' + (Math.round(l.gasViss * 100) / 100) + ' ပိဿာ)' : '',
+            l.cylinderWeight ? h('div', {}, h('small', { style: 'color:var(--navy);font-weight:700' }, '⚖️ အိုးခွံ: ' + fmtVissKyatthar(l.cylinderWeight) + ' · စုစုပေါင်း: ' + fmtVissKyatthar(l.cylinderWeight + (l.gasViss || 0)))) : ''
+          ),
           h('span', {}, (l.foc ? '0 ကျပ်' : money(amt(l))) + ' ', h('button', { class: 'g', onclick: () => { lines.splice(i, 1); draw(); } }, 'ဖယ်'))
         )));
         tot.textContent = 'စုစုပေါင်း ' + money(lines.reduce((s, l) => s + amt(l), 0));
@@ -1475,20 +1508,24 @@
             if (q + inCart > st && !(await uiConfirm('"' + p.name + '" လက်ကျန် ' + Math.round(st * 100) / 100 + ' ' + p.unit + ' ပဲ ရှိတယ်။ ဆက်ထည့်မလား?'))) return;
           }
         }
+        const rawCylWt = parseFloat(cylWtIn.value);
+        const lineCylWeight = (p.gas === 'viss' && !isNaN(rawCylWt) && rawCylWt > 0) ? rawCylWeight : null;
         const chosenOwnFill = p.ownFill || null;
         const buyPriceAtSale = (!p.gas && p.o2 !== 'refill') ? (Number(p.buyPrice) || 0) : 0;
         lines.push({
           pid: p.id, name: p.name,
           qty: q, unit: un.value, price: isNaN(pc) ? 0 : pc, foc: f || pc === 0,
           gasViss: g, gasRole: p.gas || null,
+          cylinderWeight: lineCylWeight,
           ownFillId: chosenOwnFill ? chosenOwnFill.id : null,
           ownFillLabel: chosenOwnFill ? chosenOwnFill.label : null,
           o2use: (p.o2 === 'refill' && p.use > 0) ? q * p.use : 0,
           buyPriceAtSale
         });
         msg.replaceChildren();
-        pn.value = qty.value = pr.value = '';
+        pn.value = qty.value = pr.value = cylWtIn.value = '';
         foc.checked = false;
+        updateCylWtPreview();
         draw();
       };
 
@@ -1497,8 +1534,8 @@
         const total = lines.reduce((s, l) => s + amt(l), 0), pm = pay.value;
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
         const rider = pm === 'pending' ? riderIn.value.trim() : '';
-        const cylWtVal = parseFloat(cylWtIn.value);
-        const cylinderWeight = (!isNaN(cylWtVal) && cylWtVal > 0) ? cylWtVal : null;
+        const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
+        const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
         let parts;
         if (pm === 'split') {
           const a = parseFloat(aA.value);
@@ -1549,7 +1586,7 @@
           const sale = {
             id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
             cust: c || null, tag: tg || null, delivBy: rider || null,
-            cylinderWeight: (orderGasViss > 0 && cylinderWeight) ? cylinderWeight : null,
+            cylinderWeight,
             lines: asg, total
           };
           await run(['sales', 'gasEv', 'stk', 'cf'], 'readwrite', t => {
@@ -1583,6 +1620,7 @@
           cylWtIn.value = '';
           tagIn.value = '';
           aA.value = '';
+          updateCylWtPreview();
           sync();
           await reload();
           note(msg, (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + 'သိမ်းပြီးပါပြီ။' + (isQualifyingWay ? ' (' + rider + ' Way 1 ခေါက် မှတ်ပြီး)' : '') + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
@@ -1640,7 +1678,8 @@
             const effT = saleEffAt(s);
             const who = s.tag ? ('[' + s.tag + ']') : (s.cust || '');
             const fromPrev = s.settledTodayAt && s.at < t0 ? ' (အရင်ရက်ထားခဲ့ဗူး လာယူ)' : '';
-            const wtBadge = s.cylinderWeight ? (' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight)) : '';
+            const lineWts = s.lines.filter(l => (Number(l.cylinderWeight) || 0) > 0).map(l => fmtVissKyatthar(l.cylinderWeight));
+            const wtBadge = lineWts.length ? (' · အိုးခွံ ' + lineWts.join(', ')) : (s.cylinderWeight ? (' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight)) : '');
             return h('div', { class: 'li' },
               h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
               h('span', {},
@@ -1680,13 +1719,13 @@
             h('div', {}, h('label', {}, 'ယူနစ်'), un)
           ),
           h('label', {}, 'ဈေး (ကိုယ်တိုင်ထည့်)'), pr,
+          cylWtBox,
           h('label', { style: 'display:flex;align-items:center' }, foc, 'FOC (လှူ/လက်ဆောင် · ငွေမယူ)'),
           h('button', { class: 'o', onclick: addLine, style: 'background:var(--navy)' }, 'စာရင်းထဲ ထည့်မည်')
         ),
         msg,
         h('div', { class: 'card' },
           list, tot,
-          cylWtBox,
           h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
           h('label', {}, 'ငွေပေးချေမှု'), pay, pHint, riderBox, split, cust, tagIn,
           h('label', { style: 'display:flex;align-items:center' }, prt, 'ဘောင်ချာ print ထုတ်မည်'),
@@ -2028,8 +2067,7 @@
         h('div', { class: 'card' }, cs.length ? cs.map(x => h('div', { class: 'li', style: 'align-items:flex-start' },
           h('span', { class: x.voided ? 'void' : '' },
             sd_(x.at) + (x.voided ? ' (ပယ်ဖျက်ပြီး)' : ''),
-            x.cylinderWeight ? h('div', {}, h('small', { style: 'color:var(--navy);font-weight:700' }, '⚖️ အိုးခွံ: ' + fmtVissKyatthar(x.cylinderWeight))) : '',
-            ...x.lines.map(l => h('div', {}, h('small', {}, l.name + ' × ' + l.qty + ' ' + l.unit + (l.foc ? ' (FOC)' : ' @ ' + Math.round(l.price).toLocaleString('en-US')))))
+            ...x.lines.map(l => h('div', {}, h('small', {}, l.name + ' × ' + l.qty + ' ' + l.unit + (l.foc ? ' (FOC)' : ' @ ' + Math.round(l.price).toLocaleString('en-US')) + (l.cylinderWeight ? ' · ⚖️ အိုးခွံ ' + fmtVissKyatthar(l.cylinderWeight) : ''))))
           ),
           h('span', { style: 'text-align:right' },
             h('b', { class: x.voided ? 'void' : '' }, money(stotal(x))),
@@ -2913,7 +2951,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s23 (Cylinder Weight Viss+Kyatthar on Receipt)';
+    const APP_VER = 'v24-s24 (Per-Cylinder Weight Viss+Kyatthar)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3240,7 +3278,14 @@
         onclick: () => {
           const v = { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value) };
           const o = rc; rc = v;
-          printSale({ id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', delivBy: 'ကိုမျိုး', cylinderWeight: 11.5, lines: [{ name: 'Gas (ပိဿာ)', qty: 10, unit: 'viss', price: 4000, gasViss: 10 }], parts: [{ m: 'pending', a: 40000 }] });
+          printSale({
+            id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', delivBy: 'ကိုမျိုး',
+            lines: [
+              { name: 'Gas (ပိဿာ)', qty: 2, unit: 'viss', price: 16000, gasViss: 2, cylinderWeight: 3.5 },
+              { name: 'Gas (ပိဿာ)', qty: 3, unit: 'viss', price: 16000, gasViss: 3, cylinderWeight: 4.2 }
+            ],
+            parts: [{ m: 'pending', a: 80000 }]
+          });
           setTimeout(() => { rc = o; }, 600);
         }
       }, 'စမ်းထုတ်ကြည့်ရန်');
