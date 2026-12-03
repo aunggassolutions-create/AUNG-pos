@@ -1,6 +1,6 @@
-// AUNG Gas Solutions POS v24-s29 Service Worker
+// AUNG Gas Solutions POS v24-s30 Service Worker
 // Cache version identifier for offline-first PWA updates
-const CACHE_NAME = 'aung-gas-pos-v24-s29';
+const CACHE_NAME = 'aung-gas-pos-v24-s30';
 
 // Core application shell assets to pre-cache on install
 const ASSETS = [

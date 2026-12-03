@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s29</title>
+  <title>AUNG Gas Solutions POS v24-s30</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1108,6 +1108,56 @@
       return n;
     }
 
+    // ငွေလက်ခံ ဘောင်ချာ (ဖောက်သည် ကြွေးလာရှင်းတဲ့အခါ)
+    function printPayReceipt(cp, balBefore, balAfter) {
+      const R = $('#rcpt'), d = new Date(cp.at);
+      R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
+      const line = (a, b, c) => h('div', { class: 'r' + (c ? ' ' + c : '') }, h('span', {}, a), h('span', {}, b));
+      const fmt = n => Math.round(n).toLocaleString('en-US');
+      R.replaceChildren(
+        h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
+        rc.head ? h('div', { class: 'c' }, rc.head) : '',
+        h('div', { class: 'c', style: 'font-weight:700;margin-top:4px' }, 'ငွေလက်ခံ ဘောင်ချာ'),
+        h('div', { class: 'dd' }),
+        line('ရက်စွဲ', d.toLocaleDateString('en-GB') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })),
+        line('ဘောင်ချာ', '#' + String(cp.id).slice(-6).toUpperCase()),
+        line('Customer Name', cp.cust),
+        h('div', { class: 'dd' }),
+        line(balBefore >= 0 ? 'ယခင် ငွေမရှင်းရသေး' : 'ယခင် ကြိုတင်ပေးငွေ', fmt(Math.abs(balBefore))),
+        line('ယခု ငွေလက်ခံ (' + (PAY[cp.method] || cp.method) + ')', fmt(cp.amount), 'tt'),
+        h('div', { class: 'ss' }),
+        line(balAfter >= 0 ? 'ငွေမရှင်းရသေး ကျန်' : 'ကြိုတင်ပေးငွေ / ပိုငွေ', fmt(Math.abs(balAfter)), 'b'),
+        h('div', { class: 'dd' }),
+        h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
+      );
+      setTimeout(() => window.print(), 80);
+    }
+
+    // ကြွေးစာရင်း (Statement) — ဖောက်သည် တောင်းမှ ထုတ်ပေးရန်
+    function printStatement(c, ledger) {
+      const R = $('#rcpt'), d = new Date();
+      R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
+      const line = (a, b, cls) => h('div', { class: 'r' + (cls ? ' ' + cls : '') }, h('span', {}, a), h('span', {}, b));
+      const fmt = n => Math.round(n).toLocaleString('en-US');
+      const rows = (ledger || []).slice(-12);
+      R.replaceChildren(
+        h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
+        rc.head ? h('div', { class: 'c' }, rc.head) : '',
+        h('div', { class: 'c', style: 'font-weight:700;margin-top:4px' }, 'ကြွေးစာရင်း'),
+        h('div', { class: 'dd' }),
+        line('ရက်စွဲ', d.toLocaleDateString('en-GB')),
+        line('Customer Name', c.name),
+        h('div', { class: 'dd' }),
+        ...(rows.length ? rows.map(r => line(dkey(r.at).slice(5) + (r.paid ? '  ရှင်း ' + fmt(r.paid) : '  ယူ ' + fmt(r.bill)), fmt(r.bal), 'b')) : [h('div', { class: 'c' }, 'မှတ်တမ်း မရှိသေးပါ')]),
+        h('div', { class: 'ss' }),
+        line(c.bal < -0.5 ? 'ကြိုတင်ပေးငွေ / ပိုငွေ' : 'ငွေမရှင်းရသေး စုစုပေါင်း', fmt(Math.abs(c.bal)), 'tt'),
+        h('div', { class: 'c', style: 'font-size:0.8em;margin-top:4px' }, '(နောက်ဆုံး ' + rows.length + ' ကြိမ် မှတ်တမ်း)'),
+        h('div', { class: 'dd' }),
+        h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
+      );
+      setTimeout(() => window.print(), 80);
+    }
+
     function printSale(s) {
       const R = $('#rcpt'), d = new Date(saleEffAt(s));
       R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
@@ -1161,7 +1211,7 @@
         h('div', { class: 'ss' }),
         line('စုစုပေါင်း', money(stotal(s)), 'tt'),
         h('div', { class: 'dd' }),
-        ...partsOf(s).map(x => line((PAY[x.m] || x.m) + (x.m === 'credit' ? ' (ကြွေးကျန်)' : ''), Math.round(x.a).toLocaleString('en-US'))),
+        ...partsOf(s).map(x => line(x.m === 'credit' ? 'ငွေမရှင်းရသေး' : (PAY[x.m] || x.m), Math.round(x.a).toLocaleString('en-US'))),
         ...weightSlipNodes,
         h('div', { class: 'dd' }),
         h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
@@ -1872,6 +1922,7 @@
       const pd_ = h('input', { type: 'date', max: dkey(Date.now()) });
       const am = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'ပေးတဲ့ပမာဏ' });
       const me = h('select', {}, MTH.map(k => h('option', { value: k }, PAY[k])));
+      const ppCb = h('input', { type: 'checkbox', checked: true, style: 'width:auto;margin-right:8px' });
       const pay = h('button', {
         class: 'o',
         onclick: async () => {
@@ -1886,9 +1937,11 @@
           if (!(await uiConfirm(qMsg))) return;
           pay.disabled = true;
           try {
-            await add('pays', { id: uuid(), at, cust: c.name, amount: a, method: me.value });
+            const payRec = { id: uuid(), at, cust: c.name, amount: a, method: me.value };
+            await add('pays', payRec);
             await reload();
             viewCustDetail(key);
+            if (ppCb.checked) printPayReceipt(payRec, c.bal, c.bal - a);
           } catch (e) { pay.disabled = false; note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
         }
       }, 'ငွေရှင်း (ပြန်ရတာ မှတ်မည်)');
@@ -2017,6 +2070,7 @@
           h('b', {}, 'ဖောက်သည် ရှင်းတမ်းဇယား (Statement)'),
           h('small', {}, 'O2: ' + totO2 + ' လုံး · Gas: ' + Math.round(totGas * 100) / 100 + ' viss')
         ),
+        h('button', { class: 'n', style: 'margin:6px 0', onclick: () => printStatement(c, ledger) }, '🖨 ကြွေးစာရင်း ထုတ်ပေးမည် (တောင်းမှ)'),
         h('div', { style: 'overflow-x:auto' },
           h('table', { class: 'st-tbl' },
             h('thead', {}, h('tr', {},
@@ -2047,7 +2101,7 @@
           h('div', { class: 'row', style: 'margin-top:6px' }, ph, obB)
         ),
         msg,
-        h('div', { class: 'card' }, h('b', {}, 'ငွေရှင်းရန် / ကြိုတင်ငွေလက်ခံရန်'), am, me, h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), pd_), pay, c.bal > 0.5 ? allB : ''),
+        h('div', { class: 'card' }, h('b', {}, 'ငွေရှင်းရန် / ကြိုတင်ငွေလက်ခံရန်'), am, me, h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), pd_), h('label', { style: 'display:flex;align-items:center;margin:6px 0' }, ppCb, 'ငွေလက်ခံ ဘောင်ချာ print ထုတ်မည်'), pay, c.bal > 0.5 ? allB : ''),
         h('div', { class: 'card' },
           h('b', {}, 'ဖောက်သည်လက်ဝယ်ရှိ Oxygen (O2) အိုးလက်ကျန်'),
           h('div', { class: 'row', style: 'margin:6px 0;text-align:center' },
@@ -2962,7 +3016,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s29 (Share Ledger: custom names · credit/COD)';
+    const APP_VER = 'v24-s30 (Receipt: ငွေမရှင်းရသေး · payment receipt · statement)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
