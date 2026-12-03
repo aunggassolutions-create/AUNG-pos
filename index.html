@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0B1F3A">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s25</title>
+  <title>AUNG Gas Solutions POS v24-s28</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -544,10 +544,13 @@
     };
     let products = [], sales = [], lines = [], saleId = uuid(), saving = false, tab = 1;
     let lockedMonths = [], reopenLog = [], rollingSnapshots = [];
+    let leadSales = [], leadCycles = []; // ခဲရှယ်ယာ (ဆိုင်စာရင်းနဲ့ သီးသန့်)
 
     const reload = async () => {
       products = (await all('products')).filter(p => !p.voided).sort((a, b) => a.name.localeCompare(b.name));
-      sales = (await all('sales')).sort((a, b) => b.at - a.at);
+      const allSalesRaw = (await all('sales')).sort((a, b) => b.at - a.at);
+      sales = allSalesRaw.filter(x => !x.lead);
+      leadSales = allSalesRaw.filter(x => x.lead);
       gasEv = (await all('gasEv')).filter(e => !e.voided).sort((a, b) => b.at - a.at);
       pays = (await all('pays')).filter(p => !p.voided).sort((a, b) => b.at - a.at);
       stk = (await all('stk')).filter(s => !s.voided);
@@ -560,6 +563,7 @@
       bk = (mm.find(x => x.k === 'lastBackup') || {}).v || null;
       lockedMonths = (mm.find(x => x.k === 'lockedMonths') || {}).v || [];
       reopenLog = (mm.find(x => x.k === 'reopenLog') || {}).v || [];
+      leadCycles = (mm.find(x => x.k === 'leadCycles') || {}).v || [];
       rollingSnapshots = (mm.find(x => x.k === 'rollingSnapshots') || {}).v || [];
       const pinMeta = (mm.find(x => x.k === 'adminPin') || {}).v;
       if (pinMeta) adminPin = String(pinMeta);
@@ -1098,7 +1102,7 @@
       if (!c) return null;
       let n = c.qty;
       stk.forEach(e => { if (e.pid === p.id && !e.voided && e.at > c.at && (e.type === 'buy' || e.type === 'ret')) n += e.qty; });
-      sales.forEach(x => { if (!x.voided && x.at > c.at) x.lines.forEach(l => { if (l.pid === p.id) n -= l.qty; }); });
+      sales.concat(leadSales).forEach(x => { if (!x.voided && x.at > c.at) x.lines.forEach(l => { if (l.pid === p.id) n -= l.qty; }); });
       return n;
     }
 
@@ -1508,8 +1512,9 @@
             if (q + inCart > st && !(await uiConfirm('"' + p.name + '" လက်ကျန် ' + Math.round(st * 100) / 100 + ' ' + p.unit + ' ပဲ ရှိတယ်။ ဆက်ထည့်မလား?'))) return;
           }
         }
+        if (lines.length && lines.some(l => !!l.isLeadShare) !== !!p.leadShare) return note(msg, 'ခဲရှယ်ယာ ပစ္စည်းကို ဆိုင်ပစ္စည်းနဲ့ ရောမရောင်းပါနဲ့။ ခဲကို သီးသန့် ဘောင်ချာနဲ့ ရောင်းပါ။');
         const rawCylWt = parseFloat(cylWtIn.value);
-        const lineCylWeight = (p.gas === 'viss' && !isNaN(rawCylWt) && rawCylWt > 0) ? rawCylWeight : null;
+        const lineCylWeight = (p.gas === 'viss' && !isNaN(rawCylWt) && rawCylWt > 0) ? rawCylWt : null;
         const chosenOwnFill = p.ownFill || null;
         const buyPriceAtSale = (!p.gas && p.o2 !== 'refill') ? (Number(p.buyPrice) || 0) : 0;
         lines.push({
@@ -1520,7 +1525,8 @@
           ownFillId: chosenOwnFill ? chosenOwnFill.id : null,
           ownFillLabel: chosenOwnFill ? chosenOwnFill.label : null,
           o2use: (p.o2 === 'refill' && p.use > 0) ? q * p.use : 0,
-          buyPriceAtSale
+          buyPriceAtSale,
+          isLeadShare: !!p.leadShare
         });
         msg.replaceChildren();
         pn.value = qty.value = pr.value = cylWtIn.value = '';
@@ -1532,8 +1538,10 @@
       save.onclick = async () => {
         if (saving || !lines.length) return;
         const total = lines.reduce((s, l) => s + amt(l), 0), pm = pay.value;
-        let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
+        const isLeadSale = lines.length > 0 && lines.every(l => l.isLeadShare);
+        let c = (pm === 'dropoff' || isLeadSale) ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
         const rider = pm === 'pending' ? riderIn.value.trim() : '';
+        if (isLeadSale && !['cash', 'kpay', 'wave', 'aya'].includes(pm)) return note(msg, 'ခဲရှယ်ယာ ရောင်းချမှုကို ငွေသား / KPay / Wave / AyA နဲ့ပဲ သိမ်းလို့ရပါတယ် (ကြွေး၊ COD၊ ခွဲရှင်း မရပါ)။');
         const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
         let parts;
@@ -1587,7 +1595,8 @@
             id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
             cust: c || null, tag: tg || null, delivBy: rider || null,
             cylinderWeight,
-            lines: asg, total
+            lines: asg, total,
+            ...(isLeadSale ? { lead: true } : {})
           };
           await run(['sales', 'gasEv', 'stk', 'cf'], 'readwrite', t => {
             t.objectStore('sales').add(sale);
@@ -2141,7 +2150,7 @@
             const msgConfirm = p.name + ' ' + q_ + ' ' + p.unit + ' ဝယ်ယူတာ မှတ်မလား?' +
               (totCost > 0 ? '\nစုစုပေါင်း ဝယ်ငွေ: ' + money(totCost) : '') +
               ((!isNaN(sp) && sp > 0) ? '\nရောင်းဈေး: ' + money(sp) : '') +
-              (totCost > 0 ? (payM ? '\n(' + PAY[payM] + ' စရိတ်စာရင်းထဲ တစ်ခါတည်း နှုတ်မည်)' : '\n(အကြွေးဝယ် — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)') : '');
+              (totCost > 0 && p.leadShare ? '\n(ခဲရှယ်ယာ သီးသန့်စာရင်း — ဆိုင်စရိတ်ထဲ မထည့်ပါ)' : totCost > 0 ? (payM ? '\n(' + PAY[payM] + ' စရိတ်စာရင်းထဲ တစ်ခါတည်း နှုတ်မည်)' : '\n(အကြွေးဝယ် — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)') : '');
             if (!(await uiConfirm(msgConfirm))) return;
 
             const now = Date.now();
@@ -2149,13 +2158,13 @@
               t.objectStore('stk').add({
                 id: uuid(), at: now, pid: p.id, name: p.name, type: 'buy', qty: q_,
                 cost: isNaN(c) ? null : c, totalCost: totCost,
-                payCh: payM || 'credit', paid: !isCreditBuy || totCost <= 0
+                payCh: payM || 'credit', paid: !isCreditBuy || totCost <= 0 || !!p.leadShare
               });
               const upd = { ...p };
               if (!isNaN(c) && c >= 0) upd.buyPrice = c;
               if (!isNaN(sp) && sp >= 0) upd.sellPrice = sp;
               t.objectStore('products').put(upd);
-              if (payM && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE) {
+              if (payM && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && !p.leadShare) {
                 t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_, cat: 'factory', amt: totCost, m: payM });
               }
             });
@@ -2951,7 +2960,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s25 (Added Units: ထုပ် & ft)';
+    const APP_VER = 'v24-s28 (Lead Share Ledger · ခဲရှယ်ယာ)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3856,6 +3865,26 @@
       }
     }
 
+    // ခဲရှယ်ယာ တွက်ချက်မှု — လက်ရှိ ပုံးအလှည့် (နောက်ဆုံး ရှင်းပြီးချိန်ကစ)
+    function calcLeadCurrent() {
+      const from = leadCycles.reduce((m, c) => Math.max(m, c.at || 0), 0);
+      const cur = leadSales.filter(x => !x.voided && x.at > from);
+      const by = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+      const items = {};
+      let revenue = 0, cost = 0, noCost = false;
+      cur.forEach(x => {
+        revenue += (x.lines || []).reduce((a, l) => a + amt(l), 0);
+        partsOf(x).forEach(pp => { if (pp.m in by) by[pp.m] += pp.a; });
+        (x.lines || []).forEach(l => {
+          const q = Number(l.qty) || 0, bp = Number(l.buyPriceAtSale) || 0;
+          const o = items[l.name] = items[l.name] || { name: l.name, qty: 0, val: 0, cost: 0, unit: l.unit || '' };
+          o.qty += q; o.val += amt(l); o.cost += bp * q; cost += bp * q;
+          if (!l.foc && !(bp > 0)) noCost = true;
+        });
+      });
+      return { from, sales: cur, by, items: Object.values(items).sort((a, b) => b.val - a.val), revenue, cost, noCost };
+    }
+
     let repTab = 1;
     let repMonth = null;
     function viewReport(k, tb) {
@@ -3909,7 +3938,7 @@
 
       const row = (l, v, c) => h('div', { class: 'li' }, h('span', {}, l), h('b', { style: c ? 'color:' + c : '' }, v));
       const tr = (c1, c2, c3, c4, cls) => h('div', { class: 'tr' + (cls ? ' ' + cls : '') }, h('span', {}, ...(Array.isArray(c1) ? c1 : [c1])), h('span', {}, c2), h('span', {}, c3), h('span', {}, c4));
-      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8]].map(([t, i]) => h('button', {
+      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8], ['ခဲရှယ်ယာ', 9]].map(([t, i]) => h('button', {
         class: i === repTab ? '' : 'n',
         style: 'padding:9px 4px;font-size:12px',
         onclick: async () => {
@@ -4118,6 +4147,105 @@
             row('− လည်ပတ်စရိတ်', money(ms.pnl.opExp)),
             row('− ဆိုင်လခ (ခွဲဝေ)', money(ms.pnl.rentAlloc)),
             h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် / (အရှုံး)'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.netProfit)))
+          )
+        ];
+      } else if (repTab === 9) {
+        const lc = calcLeadCurrent();
+        const leadProds = products.filter(p => p.leadShare);
+        const leadPl = h('datalist', { id: 'lead-pl' }, products.filter(q => !q.gas && q.o2 !== 'refill' && !q.leadShare).map(q => h('option', { value: q.name })));
+        const leadPick = h('input', { list: 'lead-pl', placeholder: 'ခဲရှယ်ယာ ပစ္စည်းနာမည် ရိုက်ပါ / ရွေးပါ', autocomplete: 'off' });
+        const leadAdd = h('button', {
+          class: 'o',
+          onclick: async () => {
+            const q = products.find(x => x.name === leadPick.value.trim());
+            if (!q) return uiAlert('ပစ္စည်းစာရင်းထဲက ပစ္စည်းကို ရွေးပါ။');
+            if (q.gas || q.o2 === 'refill') return uiAlert('Gas / O2 ပစ္စည်းကို ခဲရှယ်ယာ မလုပ်နိုင်ပါ။');
+            if (!(await requireAdmin('ခဲရှယ်ယာ ပစ္စည်း သတ်မှတ်ခြင်း'))) return;
+            if (!(await uiConfirm('\"' + q.name + '\" ကို ခဲရှယ်ယာ (ချောစု + ညီ) သီးသန့်စာရင်းအဖြစ် သတ်မှတ်မလား?\n\n• ဒီပစ္စည်းရောင်းရငွေကို ဆိုင်ငွေစာရင်း၊ နေ့ချုပ်၊ အရှုံး/အမြတ်ထဲ မထည့်တော့ပါ\n• ရောင်းချမှုမှာ ဆိုင်ပစ္စည်းနဲ့ ရောမရောင်းရပါ'))) return;
+            try { await put('products', { ...q, leadShare: true, at: Date.now() }); await reload(); viewReport(k, 9); } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+          }
+        }, 'သတ်မှတ်မည်');
+        const leadRows = leadProds.map(q => h('div', { class: 'li' },
+          h('span', {}, '★ ' + q.name + ' (' + q.unit + ')'),
+          h('button', {
+            class: 'n',
+            onclick: async () => {
+              if (!(await requireAdmin('ခဲရှယ်ယာ ပစ္စည်း ပြန်ဖယ်ခြင်း'))) return;
+              if (!(await uiConfirm('\"' + q.name + '\" ကို ပုံမှန်ဆိုင်ပစ္စည်း ပြန်ပြောင်းမလား?\n(အရင်ရောင်းထားတဲ့ ခဲရှယ်ယာ ဘောင်ချာတွေက ဒီစာရင်းမှာပဲ ကျန်ပါမယ်)'))) return;
+              try { await put('products', { ...q, leadShare: false, at: Date.now() }); await reload(); viewReport(k, 9); } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+            }
+          }, 'ပြန်ဖယ်')));
+        const shown = lc.sales.slice(0, 30);
+        const pr = lc.revenue - lc.cost;
+        const settleBtn = h('button', {
+          class: 'o',
+          onclick: async () => {
+            if (!(await requireAdmin('ခဲရှယ်ယာ ရှင်းတမ်း'))) return;
+            if (!lc.sales.length) return uiAlert('ရှင်းစရာ ရောင်းချမှု မရှိသေးပါ။');
+            const nc = parseFloat(await uiPrompt('ပုံးအသစ် ဝယ်ရင်းငွေ (ကျပ်)\n(ရောင်းထားတဲ့ ပမာဏနဲ့ ကိုက်တဲ့ ဝယ်ရင်းတန်ဖိုး ' + Math.round(lc.cost).toLocaleString('en-US') + ' ကျပ် ထည့်ပေးထားပါတယ်၊ ဈေးတက်ရင် ပြင်ပါ)', String(Math.round(lc.cost)), 'number'));
+            if (isNaN(nc) || nc < 0) return;
+            const profit = lc.revenue - nc;
+            if (!(await uiConfirm('ရောင်းရငွေ ' + money(lc.revenue) + '\n− ပုံးအသစ်ဝယ်ငွေ ' + money(nc) + '\n= အမြတ် ' + money(profit) + '\n\nတစ်ယောက်ဝေစု ' + money(profit / 2) + ' (ညီ / ချောစု)\n\nရှင်းပြီးအဖြစ် မှတ်မလား?'))) return;
+            const rec = { id: uuid(), at: Date.now(), from: lc.from, count: lc.sales.length, revenue: lc.revenue, reBuy: nc, profit, share: profit / 2, by: lc.by, items: lc.items.map(i => ({ name: i.name, qty: i.qty, unit: i.unit, val: i.val })) };
+            try { await put('meta', { k: 'leadCycles', v: [rec, ...leadCycles], at: Date.now() }); await reload(); viewReport(k, 9); } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+          }
+        }, '✔ ပုံးကုန်ပြီ၊ ရှင်းမည်');
+        const undoBtn = leadCycles.length ? h('button', {
+          class: 'g',
+          onclick: async () => {
+            if (!(await requireAdmin('ခဲရှယ်ယာ ရှင်းတမ်း ပယ်ဖျက်ခြင်း'))) return;
+            if (!(await uiConfirm('နောက်ဆုံး ရှင်းတမ်း (' + dkey(leadCycles[0].at) + ') ကို ပယ်ဖျက်မလား? အဲဒီ ရောင်းချမှုတွေ လက်ရှိ ပုံးအလှည့်ထဲ ပြန်ဝင်ပါမယ်။'))) return;
+            try { await put('meta', { k: 'leadCycles', v: leadCycles.slice(1), at: Date.now() }); await reload(); viewReport(k, 9); } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+          }
+        }, 'နောက်ဆုံးရှင်းတမ်း ပယ်ဖျက်') : '';
+        body = [
+          h('div', { class: 'card' },
+            h('b', { style: 'font-size:16px' }, 'ခဲရှယ်ယာ စာရင်း (ချောစု + ညီ)'),
+            h('small', { style: 'display:block' }, 'ဆိုင်ငွေစာရင်း / အမြတ်ထဲ မပါပါ။ ရောင်းချမှုမှာ ခဲရှယ်ယာ ပစ္စည်းကို သီးသန့်ဘောင်ချာနဲ့ ရောင်းပါ။'),
+            h('label', {}, 'ခဲရှယ်ယာ ပစ္စည်း သတ်မှတ်ရန်'), leadPick, leadPl, leadAdd,
+            ...leadRows,
+            !leadProds.length ? h('div', { class: 'msg e' }, '⚠ ခဲရှယ်ယာ ပစ္စည်း မသတ်မှတ်ရသေးပါ။ အပေါ်မှာ ခဲကို ရွေးပြီး \"သတ်မှတ်မည်\" နှိပ်ပါ။') : ''
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၁။ လက်ရှိ ပုံးအလှည့် (' + lc.sales.length + ' ကြိမ်)'),
+            row('ရောင်းရငွေ စုစုပေါင်း', money(lc.revenue)),
+            row('  ငွေသား', money(lc.by.cash)), row('  KPay', money(lc.by.kpay)), row('  Wave', money(lc.by.wave)), row('  AyA', money(lc.by.aya)),
+            row('ပုံးအသစ်ဝယ်ဖို့ ထားရမည့်ငွေ (ဝယ်ရင်း)', money(lc.cost)),
+            h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ်'), h('b', { style: 'color:' + (pr < 0 ? 'var(--red)' : 'var(--ok)') }, money(pr))),
+            row('ညီ ဝေစု (တစ်ဝက်)', money(pr / 2)),
+            row('ချောစု ဝေစု (တစ်ဝက်)', money(pr / 2)),
+            lc.noCost ? h('small', { style: 'color:#9A4308;display:block' }, '⚠ ဝယ်ဈေး မထည့်ရသေးတဲ့ ရောင်းချမှုပါနေလို့ အမြတ်က မှန်မှာ မဟုတ်ပါ။ \"ပစ္စည်းများ\" → \"ဝယ်\" မှာ ဝယ်ဈေး ထည့်ပါ။') : '',
+            settleBtn
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၂။ ရောင်းအား (လက်ရှိ ပုံးအလှည့်)'),
+            ...(lc.items.length ? lc.items.map(i => row(i.name, (Math.round(i.qty * 100) / 100) + ' ' + i.unit + ' · ' + money(i.val))) : [h('small', {}, 'ရောင်းချမှု မရှိသေးပါ။')]),
+            leadProds.length ? h('b', { style: 'display:block;margin-top:8px' }, 'လက်ကျန်') : '',
+            ...leadProds.map(p => { const st = stockOf(p); return row(p.name, st === null ? 'မရေတွက်ရသေး' : (Math.round(st * 100) / 100) + ' ' + p.unit); })
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၃။ ရောင်းချမှု စာရင်း (နောက်ဆုံး ' + shown.length + ' ခု)'),
+            ...(shown.length ? shown.map(x => h('div', { class: 'li', style: 'flex-wrap:wrap' },
+              h('span', {}, dkey(x.at) + ' · ' + x.lines.map(l => l.name + ' ×' + l.qty).join(', ') + ' · ' + (PAY[x.pay] || x.pay)),
+              h('span', { style: 'display:flex;gap:6px' },
+                h('b', {}, money(x.lines.reduce((a, l) => a + amt(l), 0))),
+                h('button', { class: 'n', onclick: () => printSale(x) }, 'ဘောင်ချာ'),
+                h('button', {
+                  class: 'g',
+                  onclick: async () => {
+                    if (!(await requireAdmin('ခဲရှယ်ယာ ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
+                    if (!(await uiConfirm('ဒီ ရောင်းချမှုကို ပယ်ဖျက်မလား?'))) return;
+                    try { await put('sales', { ...x, voided: true, voidedAt: Date.now() }); await reload(); viewReport(k, 9); } catch (e) { uiAlert('မဖျက်နိုင်ပါ: ' + (e && e.message || e)); }
+                  }
+                }, 'ပယ်ဖျက်'))
+            )) : [h('small', {}, 'မရှိသေးပါ။')])
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၄။ ရှင်းပြီးသား ပုံးများ'),
+            ...(leadCycles.length ? leadCycles.slice(0, 12).map(c => h('div', { class: 'li' },
+              h('span', {}, dkey(c.at) + ' · ရောင်းရ ' + money(c.revenue)),
+              h('b', {}, 'အမြတ် ' + money(c.profit) + ' (တစ်ယောက် ' + money(c.share) + ')'))) : [h('small', {}, 'မရှိသေးပါ။')]),
+            undoBtn
           )
         ];
       } else if (repTab === 8) {
