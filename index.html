@@ -1614,8 +1614,12 @@
           cust.style.display = 'block';
         } else if (pay.value === 'credit') {
           pHint.style.display = 'block';
-          pHint.textContent = 'အကြွေးရောင်းချမှုဖြစ်ပါသည်။ Customer အမည် မဖြစ်မနေထည့်ရမည်ဖြစ်ပြီး ဖောက်သည်၏ အကြွေးလက်ကျန်ထဲ တန်းဝင်ပါမည်။';
-          riderBox.style.display = 'none';
+          pHint.textContent = 'အကြွေးရောင်းချမှုဖြစ်ပါသည်။ Customer အမည် မဖြစ်မနေထည့်ရမည်ဖြစ်ပြီး ဖောက်သည်၏ အကြွေးလက်ကျန်ထဲ တန်းဝင်ပါမည်။ Delivery ပို့သူအမည်ကိုလည်း ထည့်နိုင်ပြီး Way ခ တွက်ချက်မှုတွင် ပါဝင်ပါမည်။';
+          riderBox.style.display = 'block';
+          wayInfo.style.color = orderGasViss >= 2 ? 'var(--ok)' : '#5A6B82';
+          wayInfo.textContent = orderGasViss >= 2
+            ? ('✓ Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ ပါဝင်သဖြင့် Way 1 ခေါက် (' + money(wayRate) + ') မှတ်ပေးပါမည်။')
+            : ('Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ (2 ပိဿာအောက် ဖြစ်သဖြင့် Way ခ မတွက်ပါ)။');
           tagIn.style.display = 'none';
           cust.style.display = 'block';
         } else if (pay.value === 'dropoff') {
@@ -1713,7 +1717,7 @@
         const total = lines.reduce((s, l) => s + amt(l), 0), pm = pay.value;
         const isLeadSale = lines.length > 0 && lines.every(l => l.isLeadShare);
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
-        const rider = pm === 'pending' ? riderIn.value.trim() : '';
+        const rider = ['pending', 'credit'].includes(pm) ? riderIn.value.trim() : '';
         if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AyA / ကြွေး / COD ကို သုံးပါ။');
         const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
@@ -1758,7 +1762,7 @@
           }
           const orderGasViss = asg.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
           const wayRate = Number(cfg.delivWayRate) || 300;
-          const isQualifyingWay = pm === 'pending' && !!rider && orderGasViss >= 2;
+          const isQualifyingWay = ['pending', 'credit'].includes(pm) && !!rider && orderGasViss >= 2;
           const sale = {
             id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
             cust: c || null, tag: tg || null, delivBy: rider || null,
@@ -1857,8 +1861,10 @@
             const fromPrev = s.settledTodayAt && s.at < t0 ? ' (အရင်ရက်ထားခဲ့ဗူး လာယူ)' : '';
             const lineWts = s.lines.filter(l => (Number(l.cylinderWeight) || 0) > 0).map(l => fmtVissKyatthar(l.cylinderWeight));
             const wtBadge = lineWts.length ? (' · အိုးခွံ ' + lineWts.join(', ')) : (s.cylinderWeight ? (' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight)) : '');
+            const histParts = partsOf(s).filter(x => x.m !== 'pending' || pendingRemaining(s) > 0.5);
+            const histPayLabel = histParts.map(x => (PAY[x.m] || x.m) + (partsOf(s).length > 1 ? ' ' + money(x.a) : '')).join(' + ');
             return h('div', { class: 'li' },
-              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
+              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + (histPayLabel ? ' · ' + histPayLabel : '') + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
               h('span', {},
                 h('b', { class: s.voided ? 'void' : '' }, money(stotal(s))), ' ',
                 (!s.voided && partsOf(s).some(x => x.m === 'pending'))
@@ -4947,7 +4953,7 @@
         body = [
           h('div', { class: 'card' },
             h('b', { style: 'font-size:15.5px' }, '🛵 Delivery Way ခ သတ်မှတ်ချက် (2 ပိဿာ နှင့်အထက်)'),
-            h('small', {}, 'COD အရောင်းတွင် Gas 2 ပိဿာ နှင့်အထက် ပါဝင်ပါက Way 1 ခေါက် အဖြစ် အလိုအလျောက် တွက်ပေးပါမည်။'),
+            h('small', {}, 'COD နှင့် အကြွေးရောင်းတွင် Delivery ပို့သူအမည် ထည့်ထားပြီး Gas 2 ပိဿာ နှင့်အထက် ပါဝင်ပါက Way 1 ခေါက် အဖြစ် အလိုအလျောက် တွက်ပေးပါမည်။'),
             h('label', {}, 'လက်ရှိ ၁ ခေါက် နှုန်းထား (ကျပ် — ပြင်ဆင်နိုင်သည်)'),
             h('div', { class: 'row', style: 'align-items:center' }, rateIn, saveRateBtn)
           ),
