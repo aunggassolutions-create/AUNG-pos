@@ -1902,7 +1902,7 @@
 
         const row = k => h('div', { class: 'li' },
           h('span', {}, PAY[k]),
-          h('b', {}, money(pin[k]) + (col[k] ? ' + ကြွေး/နောက်မှငွေကောက် ' + money(col[k]) : ''))
+          h('b', {}, money(pin[k]) + (col[k] ? ' + ကြွေးဆပ်ရငွေ ' + money(col[k]) : ''))
         );
 
         today.replaceChildren(
@@ -1910,7 +1910,7 @@
           h('div', { class: 'card' },
             row('cash'), row('kpay'), row('wave'), row('aya'),
             h('div', { class: 'li' }, h('span', {}, 'ကြွေး (မရသေး)'), h('b', {}, money(by.credit))),
-            by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'နောက်မှငွေလက်ခံရန် ကျန်ငွေ'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
+            by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'ကြွေးဆပ်ရန် ကျန်ငွေ'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
             h('div', { class: 'li' }, h('span', {}, 'FOC (လှူ/လက်ဆောင်)'), h('b', {}, focN + ' ခု')),
             h('div', { class: 'li' }, h('span', {}, 'ဆိုင်ထဲ ငွေသားဝင် (အသားတင်)'), h('b', {}, money(pin.cash + col.cash - gasRefundToday)))
           ),
@@ -4513,7 +4513,7 @@
             ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + (s.cylinderWeight ? ' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight) : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
             tr('စုစုပေါင်း', '', '', num(total), 'h'),
             focN ? h('small', {}, 'FOC (လှူ/လက်ဆောင်) ' + focN + ' ခု ပါတယ်') : '',
-            by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'နောက်မှငွေလက်ခံရန် ကျန်ငွေ ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
+            by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'ကြွေးဆပ်ရန် ကျန်ငွေ ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
           ),
           Object.keys(agg).length ? h('div', { class: 'card' }, h('b', {}, 'ပစ္စည်းအလိုက် စုစုပေါင်း'), tr('ပစ္စည်းအမည်', 'အရေအတွက်', '', 'သင့်ငွေ', 'h'), ...Object.entries(agg).map(([n, o]) => tr(n, r2(o.q) + ' ' + o.u, '', num(o.v)))) : ''
         ];
@@ -4536,7 +4536,7 @@
             op === null ? h('div', { class: 'msg e' }, 'အဖွင့်ငွေ မသတ်မှတ်ရသေးပါ။ အောက်မှာ ကိုယ်တိုင်ရေပြီး ထည့်ပါ။') : h('div', {},
               row('အဖွင့်ငွေ', money(op)),
               row('+ ရောင်းရငွေ (ယနေ့ငွေဝင်)', money(pin[m])),
-              row('+ ကြွေးကောက်ရငွေ', money(col[m])),
+              row('+ ကြွေးဆပ်ရငွေ', money(col[m])),
               depInByM[m] > 0 ? row('+ O2 အိုးငှား စဘော်လက်ခံ', money(depInByM[m]), 'var(--navy)') : '',
               rentInByM[m] > 0 ? row('+ O2 အိုးငှားခ ထပ်ဆောင်းရငွေ', money(rentInByM[m]), 'var(--ok)') : '',
               compInByM[m] > 0 ? row('+ အိုးလျော်ကြေးရငွေ', money(compInByM[m]), 'var(--ok)') : '',
@@ -4562,7 +4562,7 @@
             row('အဖွင့်ငွေ', money(sumOp)),
             row('Chaw Su Wai Wallet — ငွေသား လက်ကျန်', money(walletCashEnd)),
             row('+ ရောင်းရငွေ (ယနေ့ငွေဝင်)', money(sIn)),
-            row('+ ကြွေးကောက်ရငွေ', money(cIn)),
+            row('+ ကြွေးဆပ်ရငွေ', money(cIn)),
             dIn > 0 ? row('+ O2 အိုးငှား စဘော်လက်ခံ', money(dIn), 'var(--navy)') : '',
             rIn > 0 ? row('+ O2 အိုးငှားခ ထပ်ဆောင်းရငွေ', money(rIn), 'var(--ok)') : '',
             lIn > 0 ? row('+ ယာယီချေးငွေ (အဝင်)', money(lIn), 'var(--navy)') : '',
@@ -4584,7 +4584,7 @@
         const cs = sd.filter(s => creditOf(s) > 0), top = customers().filter(c => c.bal > 0.5).sort((x, y) => y.bal - x.bal).slice(0, 10);
         body = [
           h('div', { class: 'card' }, h('b', {}, 'ဒီနေ့ ကြွေးယူတာ'), ...(cs.length ? cs.map(s => h('div', { class: 'li' }, h('span', {}, tm(saleEffAt(s)) + ' · ' + (s.cust || ''), h('br'), h('small', {}, s.lines.map(l => l.name + '×' + l.qty).join(', '))), h('b', {}, money(creditOf(s))))) : [h('small', {}, 'မရှိပါ။')]), row('စုစုပေါင်း', money(by.credit))),
-          h('div', { class: 'card' }, h('b', {}, 'ဒီနေ့ ကြွေးပြန်ရတာ'), ...(pd.length ? pd.map(x => h('div', { class: 'li' }, h('span', {}, tm(x.at) + ' · ' + x.cust + ' · ' + PAY[x.method]), h('b', {}, money(x.amount)))) : [h('small', {}, 'မရှိပါ။')])),
+          h('div', { class: 'card' }, h('b', {}, 'ဒီနေ့ ကြွေးဆပ်ရငွေ'), ...(pd.length ? pd.map(x => h('div', { class: 'li' }, h('span', {}, tm(x.at) + ' · ' + x.cust + ' · ' + PAY[x.method]), h('b', {}, money(x.amount)))) : [h('small', {}, 'မရှိပါ။')])),
           h('div', { class: 'card' }, h('b', {}, 'ကြွေးကျန် (ယခု) ' + money(debtTotal())), ...(top.length ? top.map(c => row(c.name, money(c.bal))) : [h('small', {}, 'ကြွေးကျန်တဲ့ ဖောက်သည် မရှိပါ။')]))
         ];
       } else if (repTab === 5) {
@@ -4747,7 +4747,7 @@
             row('Wave', money(ms.by.wave)),
             row('AyA', money(ms.by.aya)),
             row('အကြွေး (ယူထားသည်)', money(ms.by.credit)),
-            ms.by.pending > 0 ? row('နောက်မှငွေလက်ခံရန် ကျန်ငွေ', money(ms.by.pending)) : '',
+            ms.by.pending > 0 ? row('ကြွေးဆပ်ရန် ကျန်ငွေ', money(ms.by.pending)) : '',
             h('div', { class: 'li', style: 'border-top:1px solid var(--ln)' }, h('b', {}, 'စုစုပေါင်း အရောင်း'), h('b', {}, money(ms.total))),
             row('ကြွေးပြန်ရငွေ (ဒီလအတွင်း)', money(dbt))
           ),
@@ -4869,17 +4869,17 @@
             row('ရောင်းချမှု တန်ဖိုး', money(lc.soldValue)),
             row('ငွေရရှိပြီး စုစုပေါင်း', money(lc.collected)),
             row('  ငွေသား', money(lc.by.cash)), row('  KPay', money(lc.by.kpay)), row('  Wave', money(lc.by.wave)), row('  AyA', money(lc.by.aya)),
-            lc.recvTotal > 0 ? row('ကြွေး / နောက်မှငွေလက်ခံရန် ကျန်ငွေ', money(lc.recvTotal)) : '',
+            lc.recvTotal > 0 ? row('ကြွေးဆပ်ရန် ကျန်ငွေ', money(lc.recvTotal)) : '',
             row('ပုံးအသစ်ဝယ်ဖို့ ထားရမည့်ငွေ (ဝယ်ရင်း)', money(lc.cost)),
             h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် (ရရှိပြီးငွေအရ)'), h('b', { style: 'color:' + (pr < 0 ? 'var(--red)' : 'var(--ok)') }, money(pr))),
             row(leadCfg.a + ' (' + aPct + '%)', money(aSh)),
             row(leadCfg.b + ' (' + (100 - aPct) + '%)', money(bSh)),
             lc.noCost ? h('small', { style: 'color:#9A4308;display:block' }, '⚠ ဝယ်ဈေး မထည့်ရသေးတဲ့ ရောင်းချမှုပါနေလို့ အမြတ်က မှန်မှာ မဟုတ်ပါ။ \"ပစ္စည်းများ\" → \"ဝယ်\" မှာ ဝယ်ဈေး ထည့်ပါ။') : '',
-            lc.recvTotal > 0 ? h('small', { style: 'color:#555;display:block' }, 'ℹ ကြွေး/နောက်မှငွေလက်ခံရန် ' + money(lc.recvTotal) + ' မရသေးလို့ အမြတ်က နည်းနေပါမယ်။ ငွေရတဲ့အခါ တိုးလာပါမယ် (ရှင်းမယ့်အချိန်ကို ကြွေးရပြီးမှ ရွေးလည်း ရပါတယ်)။') : '',
+            lc.recvTotal > 0 ? h('small', { style: 'color:#555;display:block' }, 'ℹ ကြွေးဆပ်ရန် ကျန်ငွေ ' + money(lc.recvTotal) + ' မရသေးလို့ အမြတ်က နည်းနေပါမယ်။ ငွေရတဲ့အခါ တိုးလာပါမယ် (ရှင်းမယ့်အချိန်ကို ကြွေးရပြီးမှ ရွေးလည်း ရပါတယ်)။') : '',
             settleBtn
           ),
           lc.recvList.length ? h('div', { class: 'card' },
-            h('b', {}, '၂။ ကြွေး / နောက်မှငွေလက်ခံရန် ကျန်သူများ (' + lc.recvList.length + ')'),
+            h('b', {}, '၂။ ကြွေးဆပ်ရန် ကျန်သူများ (' + lc.recvList.length + ')'),
             ...lc.recvList.map(r => h('div', { class: 'li', style: 'flex-wrap:wrap' },
               h('span', {}, dkey(r.sale.at) + ' · ' + (r.sale.cust || r.sale.delivBy || 'အမည်မရှိ') + ' · ' + r.sale.lines.map(l => l.name + ' ×' + l.qty).join(', ')),
               h('span', { style: 'display:flex;gap:6px;align-items:center' }, h('b', {}, money(r.owe)), collectBtn(r.sale, r.owe))))
