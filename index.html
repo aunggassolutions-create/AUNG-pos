@@ -822,7 +822,7 @@
       wave: 'Wave Pay',
       aya: 'AyA Pay',
       credit: 'ကြွေး',
-      pending: 'မရှင်းရသေးသော ဘောင်ချာ',
+      pending: 'နောက်မှငွေလက်ခံရန်',
       dropoff: 'ထားခဲ့ဗူး/အိုး (လာယူမှရှင်း)'
     };
     const payOf = s => s.pay || 'cash';
@@ -1138,9 +1138,28 @@
     const isDropoffSale = s => partsOf(s).some(x => x.m === 'dropoff');
     const isDropoffUnpaid = s => !s.voided && isDropoffSale(s) &&
       (s.lines || []).some((l, i) => dropoffRemainingQty(s, i) > 0);
-    const pendingCollected = s => (s.collections || []).reduce((n, c) => n + (Number(c.amount) || 0), 0);
-    const pendingRemaining = s => Math.max(0, stotal(s) - pendingCollected(s));
-    const isPendingUnpaid = s => !s.voided && partsOf(s).some(x => x.m === 'pending') && pendingRemaining(s) > 0.5;
+    const pendingOriginal = s => partsOf(s).filter(x => x.m === 'pending')
+      .reduce((n, x) => n + (Number(x.a) || 0), 0);
+    const collectionAmount = c => {
+      const amount = Number(c && c.amount);
+      return Number.isFinite(amount) ? Math.max(0, amount)
+        : (c && Array.isArray(c.parts) ? c.parts.reduce((n, x) => n + (Number(x.a) || 0), 0) : 0);
+    };
+    const pendingCollectedAt = (s, until = Infinity) => (s.collections || [])
+      .reduce((n, c) => n + ((Number(c.at) || 0) <= until ? collectionAmount(c) : 0), 0);
+    const pendingCollected = s => pendingCollectedAt(s, Infinity);
+    const pendingRemainingAt = (s, until = Infinity) => Math.max(0, pendingOriginal(s) - pendingCollectedAt(s, until));
+    const pendingRemaining = s => pendingRemainingAt(s, Infinity);
+    const addPendingCollectionMethods = (target, s, from, until) => {
+      (s.collections || []).forEach(c => {
+        const at = Number(c.at) || 0;
+        if (at < from || at > until) return;
+        (c.parts || []).forEach(p => {
+          if (p.m in target) target[p.m] += Number(p.a) || 0;
+        });
+      });
+    };
+    const isPendingUnpaid = s => !s.voided && pendingOriginal(s) > 0.5 && pendingRemaining(s) > 0.5;
 
     function bkBanner() {
       if (!sales.length) return '';
@@ -1456,7 +1475,7 @@
       if (s && isDropoffUnpaid(s)) return viewDropoffSettle(s);
       if (!s || s.voided || !partsOf(s).some(x => x.m === 'pending')) return viewSale();
       const app = $('#app'); app.replaceChildren();
-      const msg = h('div'), total = stotal(s), already = pendingCollected(s), due = Math.max(0, total - already);
+      const msg = h('div'), total = stotal(s), pendingTotal = pendingOriginal(s), already = pendingCollected(s), due = pendingRemaining(s);
       const cl = h('datalist', { id: 'cl' }, customers().map(c => h('option', { value: c.name })));
       const pay = h('select', {}, ['cash','kpay','wave','aya','split'].map(k => h('option', { value:k }, k === 'split' ? 'ခွဲရှင်း (၂ မျိုး)' : PAY[k])));
       const mk = () => h('select', {}, ['cash','kpay','wave','aya'].map(k => h('option', { value:k }, PAY[k])));
@@ -1485,8 +1504,8 @@
           parts=[{m:sA.value,a},{m:sB.value,a:n-a}];
         } else parts=[{m:pay.value,a:n}];
         if (!(await guardMonthLock(Date.now(),msg))) return;
-        const now=Date.now(), newTotal=already+n, status=newTotal >= total-0.5 ? 'paid':'partial';
-        if (!(await uiConfirm('ဘောင်ချာ '+money(total)+' · ယခင်ရရှိ '+money(already)+' · ယခုလက်ခံ '+money(n)+' · ကျန် '+money(Math.max(0,total-newTotal))+'\n'+parts.map(p=>(PAY[p.m]||p.m)+' '+money(p.a)).join(' + ')+' မှတ်တမ်းတင်မလား?'))) return;
+        const now=Date.now(), newTotal=already+n, status=newTotal >= pendingTotal-0.5 ? 'paid':'partial';
+        if (!(await uiConfirm('ဘောင်ချာ '+money(total)+' · ယခင်ရရှိ '+money(already)+' · ယခုလက်ခံ '+money(n)+' · ကျန် '+money(Math.max(0,pendingTotal-newTotal))+'\n'+parts.map(p=>(PAY[p.m]||p.m)+' '+money(p.a)).join(' + ')+' မှတ်တမ်းတင်မလား?'))) return;
         bt.disabled=true;
         try {
           const event={id:uuid(),at:now,amount:n,parts,cust:c||s.cust||null};
@@ -1718,7 +1737,7 @@
         const isLeadSale = lines.length > 0 && lines.every(l => l.isLeadShare);
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
         const rider = ['pending', 'credit'].includes(pm) ? riderIn.value.trim() : '';
-        if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AyA / ကြွေး / COD ကို သုံးပါ။');
+        if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AyA / ကြွေး / နောက်မှငွေလက်ခံရန် ကို သုံးပါ။');
         const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
         // Every ordinary sale is first saved as an unpaid invoice. Payment channels
@@ -1823,27 +1842,63 @@
       const drawToday = () => {
         const s0 = new Date(); s0.setHours(0, 0, 0, 0);
         const t0 = s0.getTime();
-        const ts = sales.filter(s => saleEffAt(s) >= t0 && !isDropoffSale(s)).sort((a, b) => saleEffAt(b) - saleEffAt(a));
+        // Include today's actual pickup events from older dropoff invoices as today's sales rows.
+        // Keep the original dropoff invoice immutable; each pickup event is a dated synthetic row.
+        const dropoffTodayRows = sales.filter(s => !s.voided && isDropoffSale(s)).flatMap(s =>
+          (s.dropoffReturns || []).filter(r => Number(r.at) >= t0).map(r => ({
+            ...s,
+            id: s.id + '_pickup_' + r.id,
+            at: Number(r.at) || Date.now(),
+            settledTodayAt: Number(r.at) || Date.now(),
+            parts: Array.isArray(r.parts) ? r.parts : [],
+            tag: 'လာယူမှု',
+            isDropoffPickup: true,
+            lines: (r.lines || []).map(x => {
+              const original = (s.lines || [])[x.lineIndex];
+              const qty = Number(x.qty) || 0;
+              const amount = Number(x.amount) || 0;
+              return original && qty > 0 ? { ...original, qty, price: amount / qty } : null;
+            }).filter(Boolean)
+          }))
+        );
+        const ts = [
+          ...sales.filter(s => saleEffAt(s) >= t0 && !isDropoffSale(s)),
+          ...dropoffTodayRows
+        ].sort((a, b) => saleEffAt(b) - saleEffAt(a));
         const ok = ts.filter(s => !s.voided);
+        const t1 = new Date(s0.getTime()); t1.setDate(t1.getDate() + 1);
+        const tEnd = t1.getTime() - 1;
         const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
         const col = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const pin = { cash: 0, kpay: 0, wave: 0, aya: 0 };
 
         ok.forEach(s => {
-          partsOf(s).forEach(x => {
-            if (x.m in by) by[x.m] += x.a;
-            if (x.m in pin) pin[x.m] += x.a;
+          const p = partsOf(s);
+          p.filter(x => x.m !== 'pending').forEach(x => {
+            if (x.m in by) by[x.m] += Number(x.a) || 0;
+            if (x.m in pin) pin[x.m] += Number(x.a) || 0;
           });
+          if (p.some(x => x.m === 'pending')) {
+            // Same-day collections reclassify this invoice's pending amount to the real method.
+            addPendingCollectionMethods(by, s, t0, tEnd);
+            by.pending += pendingRemainingAt(s, tEnd);
+          }
         });
 
-        pays.filter(x => x.at >= t0).forEach(x => { col[x.method] += x.amount; });
+        pays.filter(x => x.at >= t0 && x.at <= tEnd).forEach(x => { if (x.method in col) col[x.method] += Number(x.amount) || 0; });
+        // Pending invoice collection events are stored on sales.collections, not in pays.
+        // Include receipts from older invoices in cash-in, but not in today's sales total.
+        sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
+          if (c.at < t0 || c.at > tEnd) return;
+          (c.parts || []).forEach(p => { if (p.m in col) col[p.m] += Number(p.a) || 0; });
+        }));
         const focN = ok.reduce((a, s) => a + s.lines.filter(l => l.foc).length, 0);
         const actualTodaySales = by.cash + by.kpay + by.wave + by.aya + by.credit + by.pending;
         const gasRefundToday = cf.filter(e => e.type === 'gas_ret' && !e.voided && e.at >= t0 && e.m === 'cash').reduce((a, e) => a + e.amt, 0);
 
         const row = k => h('div', { class: 'li' },
           h('span', {}, PAY[k]),
-          h('b', {}, money(pin[k]) + (col[k] ? ' + ကြွေးကောက် ' + money(col[k]) : ''))
+          h('b', {}, money(pin[k]) + (col[k] ? ' + ကြွေး/နောက်မှငွေကောက် ' + money(col[k]) : ''))
         );
 
         today.replaceChildren(
@@ -1851,7 +1906,7 @@
           h('div', { class: 'card' },
             row('cash'), row('kpay'), row('wave'), row('aya'),
             h('div', { class: 'li' }, h('span', {}, 'ကြွေး (မရသေး)'), h('b', {}, money(by.credit))),
-            by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'COD (ငွေမရသေး)'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
+            by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'နောက်မှငွေလက်ခံရန် ကျန်ငွေ'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
             h('div', { class: 'li' }, h('span', {}, 'FOC (လှူ/လက်ဆောင်)'), h('b', {}, focN + ' ခု')),
             h('div', { class: 'li' }, h('span', {}, 'ဆိုင်ထဲ ငွေသားဝင် (အသားတင်)'), h('b', {}, money(pin.cash + col.cash - gasRefundToday)))
           ),
@@ -3172,7 +3227,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-stage1-dev (DB + storage + sync + SW isolation)';
+    const APP_VER = 'v24-s54-dev (pending collection reconciliation)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3931,6 +3986,9 @@
 
     function calcMonthSummary(ym) {
       const inM = t => !!t && dkey(t).startsWith(ym);
+      const [yy, mm] = ym.split('-').map(Number);
+      const monthStart = new Date(yy, mm - 1, 1).getTime();
+      const monthEnd = new Date(yy, mm, 0, 23, 59, 59, 999).getTime();
       const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
       let saleCount = 0, total = 0;
       const items = {};
@@ -3938,7 +3996,12 @@
         if (s.voided || isDropoffSale(s) || !inM(saleEffAt(s))) return;
         saleCount++;
         total += stotal(s);
-        partsOf(s).forEach(x => { if (x.m in by) by[x.m] += x.a; });
+        const p = partsOf(s);
+        p.filter(x => x.m !== 'pending').forEach(x => { if (x.m in by) by[x.m] += Number(x.a) || 0; });
+        if (p.some(x => x.m === 'pending')) {
+          addPendingCollectionMethods(by, s, monthStart, monthEnd);
+          by.pending += pendingRemainingAt(s, monthEnd);
+        }
         s.lines.forEach(l => {
           const o = items[l.name] = items[l.name] || { name: l.name, qty: 0, val: 0, unit: l.unit || '' };
           o.qty += Number(l.qty) || 0;
@@ -4344,7 +4407,14 @@
 
       const sd = sales.filter(s => !s.voided && !isDropoffSale(s) && saleEffAt(s) >= a && saleEffAt(s) <= b).sort((x, y) => saleEffAt(x) - saleEffAt(y));
       const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 }, pin = { cash: 0, kpay: 0, wave: 0, aya: 0 };
-      sd.forEach(s => partsOf(s).forEach(x => { if (x.m in by) by[x.m] += x.a; }));
+      sd.forEach(s => {
+        const p = partsOf(s);
+        p.filter(x => x.m !== 'pending').forEach(x => { if (x.m in by) by[x.m] += Number(x.a) || 0; });
+        if (p.some(x => x.m === 'pending')) {
+          addPendingCollectionMethods(by, s, a, b);
+          by.pending += pendingRemainingAt(s, b);
+        }
+      });
       sales.forEach(s => { if (s.voided || isDropoffSale(s)) return; const t = partTime(s); if (t >= a && t <= b) partsOf(s).forEach(x => { if (x.m in pin) pin[x.m] += x.a; }); });
       sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
         if (r.at >= a && r.at <= b) (r.parts || []).forEach(x => {
@@ -4438,7 +4508,7 @@
             ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + (s.cylinderWeight ? ' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight) : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
             tr('စုစုပေါင်း', '', '', num(total), 'h'),
             focN ? h('small', {}, 'FOC (လှူ/လက်ဆောင်) ' + focN + ' ခု ပါတယ်') : '',
-            by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'COD (ငွေမရသေး) ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
+            by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'နောက်မှငွေလက်ခံရန် ကျန်ငွေ ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
           ),
           Object.keys(agg).length ? h('div', { class: 'card' }, h('b', {}, 'ပစ္စည်းအလိုက် စုစုပေါင်း'), tr('ပစ္စည်းအမည်', 'အရေအတွက်', '', 'သင့်ငွေ', 'h'), ...Object.entries(agg).map(([n, o]) => tr(n, r2(o.q) + ' ' + o.u, '', num(o.v)))) : ''
         ];
@@ -4672,7 +4742,7 @@
             row('Wave', money(ms.by.wave)),
             row('AyA', money(ms.by.aya)),
             row('အကြွေး (ယူထားသည်)', money(ms.by.credit)),
-            ms.by.pending > 0 ? row('COD (ငွေမရသေး)', money(ms.by.pending)) : '',
+            ms.by.pending > 0 ? row('နောက်မှငွေလက်ခံရန် ကျန်ငွေ', money(ms.by.pending)) : '',
             h('div', { class: 'li', style: 'border-top:1px solid var(--ln)' }, h('b', {}, 'စုစုပေါင်း အရောင်း'), h('b', {}, money(ms.total))),
             row('ကြွေးပြန်ရငွေ (ဒီလအတွင်း)', money(dbt))
           ),
@@ -4783,7 +4853,7 @@
         body = [
           h('div', { class: 'card' },
             h('b', { style: 'font-size:16px' }, T + ' (' + leadCfg.a + ' ' + aPct + '% · ' + leadCfg.b + ' ' + (100 - aPct) + '%)'),
-            h('small', { style: 'display:block' }, 'ဆိုင်ငွေစာရင်း / အမြတ်ထဲ မပါပါ။ ရောင်းချမှုမှာ ဒီစာရင်းရဲ့ ပစ္စည်းကို သီးသန့်ဘောင်ချာနဲ့ ရောင်းပါ။ ငွေသား၊ KPay၊ Wave၊ AyA၊ ကြွေး၊ COD ရပါတယ်။'),
+            h('small', { style: 'display:block' }, 'ဆိုင်ငွေစာရင်း / အမြတ်ထဲ မပါပါ။ ရောင်းချမှုမှာ ဒီစာရင်းရဲ့ ပစ္စည်းကို သီးသန့်ဘောင်ချာနဲ့ ရောင်းပါ။ ငွေသား၊ KPay၊ Wave၊ AyA၊ ကြွေး၊ နောက်မှငွေလက်ခံရန် ရပါတယ်။'),
             cfgBtn,
             h('label', {}, 'ဒီစာရင်းအတွက် ပစ္စည်း သတ်မှတ်ရန်'), leadPick, leadPl, leadAdd,
             ...leadRows,
@@ -4794,17 +4864,17 @@
             row('ရောင်းချမှု တန်ဖိုး', money(lc.soldValue)),
             row('ငွေရရှိပြီး စုစုပေါင်း', money(lc.collected)),
             row('  ငွေသား', money(lc.by.cash)), row('  KPay', money(lc.by.kpay)), row('  Wave', money(lc.by.wave)), row('  AyA', money(lc.by.aya)),
-            lc.recvTotal > 0 ? row('ကြွေး / COD ကျန် (မရသေး)', money(lc.recvTotal)) : '',
+            lc.recvTotal > 0 ? row('ကြွေး / နောက်မှငွေလက်ခံရန် ကျန်ငွေ', money(lc.recvTotal)) : '',
             row('ပုံးအသစ်ဝယ်ဖို့ ထားရမည့်ငွေ (ဝယ်ရင်း)', money(lc.cost)),
             h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် (ရရှိပြီးငွေအရ)'), h('b', { style: 'color:' + (pr < 0 ? 'var(--red)' : 'var(--ok)') }, money(pr))),
             row(leadCfg.a + ' (' + aPct + '%)', money(aSh)),
             row(leadCfg.b + ' (' + (100 - aPct) + '%)', money(bSh)),
             lc.noCost ? h('small', { style: 'color:#9A4308;display:block' }, '⚠ ဝယ်ဈေး မထည့်ရသေးတဲ့ ရောင်းချမှုပါနေလို့ အမြတ်က မှန်မှာ မဟုတ်ပါ။ \"ပစ္စည်းများ\" → \"ဝယ်\" မှာ ဝယ်ဈေး ထည့်ပါ။') : '',
-            lc.recvTotal > 0 ? h('small', { style: 'color:#555;display:block' }, 'ℹ ကြွေး/COD ' + money(lc.recvTotal) + ' မရသေးလို့ အမြတ်က နည်းနေပါမယ်။ ငွေရတဲ့အခါ တိုးလာပါမယ် (ရှင်းမယ့်အချိန်ကို ကြွေးရပြီးမှ ရွေးလည်း ရပါတယ်)။') : '',
+            lc.recvTotal > 0 ? h('small', { style: 'color:#555;display:block' }, 'ℹ ကြွေး/နောက်မှငွေလက်ခံရန် ' + money(lc.recvTotal) + ' မရသေးလို့ အမြတ်က နည်းနေပါမယ်။ ငွေရတဲ့အခါ တိုးလာပါမယ် (ရှင်းမယ့်အချိန်ကို ကြွေးရပြီးမှ ရွေးလည်း ရပါတယ်)။') : '',
             settleBtn
           ),
           lc.recvList.length ? h('div', { class: 'card' },
-            h('b', {}, '၂။ ကြွေး / COD ငွေမရသေးသူများ (' + lc.recvList.length + ')'),
+            h('b', {}, '၂။ ကြွေး / နောက်မှငွေလက်ခံရန် ကျန်သူများ (' + lc.recvList.length + ')'),
             ...lc.recvList.map(r => h('div', { class: 'li', style: 'flex-wrap:wrap' },
               h('span', {}, dkey(r.sale.at) + ' · ' + (r.sale.cust || r.sale.delivBy || 'အမည်မရှိ') + ' · ' + r.sale.lines.map(l => l.name + ' ×' + l.qty).join(', ')),
               h('span', { style: 'display:flex;gap:6px;align-items:center' }, h('b', {}, money(r.owe)), collectBtn(r.sale, r.owe))))
@@ -4953,7 +5023,7 @@
         body = [
           h('div', { class: 'card' },
             h('b', { style: 'font-size:15.5px' }, '🛵 Delivery Way ခ သတ်မှတ်ချက် (2 ပိဿာ နှင့်အထက်)'),
-            h('small', {}, 'COD နှင့် အကြွေးရောင်းတွင် Delivery ပို့သူအမည် ထည့်ထားပြီး Gas 2 ပိဿာ နှင့်အထက် ပါဝင်ပါက Way 1 ခေါက် အဖြစ် အလိုအလျောက် တွက်ပေးပါမည်။'),
+            h('small', {}, 'နောက်မှငွေလက်ခံရန် နှင့် အကြွေးရောင်းတွင် Delivery ပို့သူအမည် ထည့်ထားပြီး Gas 2 ပိဿာ နှင့်အထက် ပါဝင်ပါက Way 1 ခေါက် အဖြစ် အလိုအလျောက် တွက်ပေးပါမည်။'),
             h('label', {}, 'လက်ရှိ ၁ ခေါက် နှုန်းထား (ကျပ် — ပြင်ဆင်နိုင်သည်)'),
             h('div', { class: 'row', style: 'align-items:center' }, rateIn, saveRateBtn)
           ),
