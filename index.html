@@ -1265,7 +1265,9 @@
         h('div', { class: 'ss' }),
         line('စုစုပေါင်း', money(stotal(s)), 'tt'),
         h('div', { class: 'dd' }),
-        ...partsOf(s).map(x => line(x.m === 'credit' ? 'ငွေမရှင်းရသေး' : (PAY[x.m] || x.m), Math.round(x.a).toLocaleString('en-US'))),
+        // Customer-facing receipt: show only amounts actually received through a payment channel.
+        // Unpaid / credit / pending / dropoff states remain in the POS ledger, not on the takeaway receipt.
+        ...partsOf(s).filter(x => !['credit', 'pending', 'dropoff'].includes(x.m)).map(x => line(PAY[x.m] || x.m, Math.round(x.a).toLocaleString('en-US'))),
         ...weightSlipNodes,
         h('div', { class: 'dd' }),
         h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
