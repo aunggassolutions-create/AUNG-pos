@@ -3695,11 +3695,22 @@
       shop: 'ဆိုင်အသုံးစရိတ်',
       transport: 'သယ်ယူပို့ဆောင်စရိတ် (ကားခ/ဆီဖိုး)',
       owner: 'အိမ်အသုံးစရိတ် / လစာ',
-      chawsuwai: 'Chaw Su Wai — ပိုင်ရှင်ထုတ်ယူငွေ',
+      chawsuwai: 'Chaw Su Wai — ယခင်မှတ်တမ်း (ပြင်ဆင်ရန်)',
       savings: 'စုငွေ (Savings)',
       other: 'အထွေထွေ အသုံးစရိတ်'
     };
     const MTH = ['cash', 'kpay', 'wave', 'aya'];
+    // Shop funds are tracked by custody/account. Digital payment channels are held in Chaw Su Wai's wallet.
+    const ACCOUNT_LABEL = {
+      cash: 'ဆိုင် Cash Drawer (အံဆွဲ)',
+      wallet_cash: 'Chaw Su Wai Wallet — ငွေသား',
+      kpay: 'Chaw Su Wai Wallet — KPay',
+      aya: 'Chaw Su Wai Wallet — AYA Pay',
+      wave: 'Chaw Su Wai Wallet — Wave Pay'
+    };
+    const ACCOUNT_KEYS = ['cash', 'wallet_cash', 'kpay', 'aya', 'wave'];
+    const ACCOUNT_METHODS = ['cash', 'wallet_cash', 'kpay', 'aya', 'wave'];
+    const accountLabel = k => ACCOUNT_LABEL[k] || PAY[k] || k;
     const dkey = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
     const dbounds = k => { const [y, m, d] = k.split('-').map(Number); return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime() - 1]; };
     const exps = () => cf.filter(e => e.type === 'exp' && !e.voided);
@@ -3961,7 +3972,7 @@
       const tabs = h('div', { class: 'row', style: 'margin-bottom:10px' },
         h('button', { class: expSubTab === 1 ? '' : 'n', style: 'padding:10px 4px;font-size:12px', onclick: () => viewExp(dv, 1) }, 'စရိတ် (ငွေထွက်)'),
         h('button', { class: expSubTab === 2 ? '' : 'n', style: 'padding:10px 4px;font-size:12px', onclick: () => viewExp(dv, 2) }, 'ယာယီချေးငွေ'),
-        h('button', { class: expSubTab === 3 ? '' : 'n', style: 'padding:10px 4px;font-size:12px', onclick: () => viewExp(dv, 3) }, 'ငွေလွှဲ (KPay↔ငွေသား)')
+        h('button', { class: expSubTab === 3 ? '' : 'n', style: 'padding:10px 4px;font-size:12px', onclick: () => viewExp(dv, 3) }, 'ငွေလွှဲ (ဆိုင်ငွေ ↔ Wallet)')
       );
 
       if (expSubTab === 1) {
@@ -3969,21 +3980,8 @@
         const cs = h('select', {}, Object.entries(ECAT).map(([k, v]) => h('option', { value: k }, v)));
         const am = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'ငွေပမာဏ' });
         const ms = h('select', {}, MTH.map(k => h('option', { value: k }, PAY[k])));
-        let previousExpenseMethod = ms.value;
-        const ownerDrawHint = h('small', { style: 'display:none;color:var(--navy);font-weight:700;margin-top:5px' },
-          'Chaw Su Wai ပိုင်ရှင်ထုတ်ယူငွေဖြစ်သောကြောင့် Cash Drawer မှသာ ထုတ်ယူမှုအဖြစ် မှတ်တမ်းတင်ပါမည်။ P&L လုပ်ငန်းစရိတ်ထဲ မပါဝင်ပါ။');
-        cs.onchange = () => {
-          if (cs.value === 'chawsuwai') {
-            if (!ms.disabled) previousExpenseMethod = ms.value;
-            ms.value = 'cash';
-            ms.disabled = true;
-            ownerDrawHint.style.display = 'block';
-          } else {
-            ms.disabled = false;
-            if (previousExpenseMethod) ms.value = previousExpenseMethod;
-            ownerDrawHint.style.display = 'none';
-          }
-        };
+        // Historical chawsuwai expense records are retained for audit, but new owner wallet deposits are transfers.
+        cs.replaceChildren(...Object.entries(ECAT).filter(([k]) => k !== 'chawsuwai').map(([k,v]) => h('option',{value:k},v)));
         const rentCb = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
         const dI = h('input', { type: 'date', max: dkey(Date.now()), value: dv || '' });
         const dW = h('div', { class: 'msg', style: 'background:#FFF3E8;color:#9A4308;display:' + (isPast(dv) ? 'block' : 'none') }, '⚠ အရင်ရက်စာ မှတ်နေတာပါ။ ယနေ့အတွက်ဆိုရင် ရက်စွဲကို ဖျက်ပါ။');
@@ -3997,7 +3995,7 @@
             if (!(a > 0)) return note(msg, 'ငွေပမာဏ ထည့်ပါ (0 ထက်ကြီးရမယ်)။');
             const at = stampAt(dI.value);
             if (!(await guardMonthLock(at, msg))) return;
-            if (!(await uiConfirm(ECAT[cs.value] + ' · ' + d + ' · ' + money(a) + ' (' + PAY[ms.value] + ')' + (cs.value === 'chawsuwai' ? '\nCash Drawer မှ ပိုင်ရှင်ထုတ်ယူငွေဖြစ်ပြီး P&L လုပ်ငန်းစရိတ်ထဲ မပါဝင်ပါ။' : '') + ' မှတ်မလား?'))) return;
+            if (!(await uiConfirm(ECAT[cs.value] + ' · ' + d + ' · ' + money(a) + ' (' + PAY[ms.value] + ')' + ' မှတ်မလား?'))) return;
             bt.disabled = true;
             try {
               await add('cf', { id: uuid(), at, type: 'exp', desc: d, cat: cs.value, amt: a, m: ms.value, isRentPayment: rentCb.checked });
@@ -4099,7 +4097,7 @@
             h('label', {}, 'အမျိုးအစား'), cs,
             h('label', {}, 'အကြောင်းအရာ'), ds,
             h('label', {}, 'ငွေပမာဏ'), am,
-            h('label', {}, 'ဘာနဲ့ပေးလဲ'), ms, ownerDrawHint,
+            h('label', {}, 'ဘာနဲ့ပေးလဲ'), ms,
             h('label', { style: 'display:flex;align-items:center;margin-top:8px' }, rentCb, 'ဆိုင်လခ ပေးချေမှု (P&L တွင် နှစ်ခါမနှုတ်ပါ)'),
             h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dI, dW),
             bt
@@ -4201,15 +4199,25 @@
         );
       } else {
         const kNow = dkey(Date.now()), [a0, b0] = dbounds(kNow);
-        const curBalOf = m => { const op = opening(m, kNow) || 0, f = flows(m, a0, b0); return op + f.i - f.o; };
-        const fromSel = h('select', {}, MTH.map(k => h('option', { value: k }, PAY[k]))); fromSel.value = 'kpay';
-        const toSel = h('select', {}, MTH.map(k => h('option', { value: k }, PAY[k]))); toSel.value = 'cash';
+        const curBalOf = m => {
+          if (m === 'wallet_cash') return cf.filter(e => e.type === 'xfer' && !e.voided && e.at <= Date.now())
+            .reduce((sum,e) => sum + (e.to === m ? Number(e.amt)||0 : 0) - (e.from === m ? Number(e.amt)||0 : 0), 0);
+          const op = opening(m, kNow) || 0, f = flows(m, a0, b0);
+          return op + f.i - f.o;
+        };
+        const fromSel = h('select', {}, ACCOUNT_METHODS.map(k => h('option', { value: k }, accountLabel(k)))); fromSel.value = 'cash';
+        const toSel = h('select', {}, ACCOUNT_METHODS.map(k => h('option', { value: k }, accountLabel(k)))); toSel.value = 'wallet_cash';
         const amtIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'လွှဲပြောင်းမည့် ငွေပမာဏ' });
-        const noteIn = h('input', { placeholder: 'မှတ်ချက် (ဥပမာ KPay ထုတ်ပြီး ငွေသားထဲထည့်)' });
+        const noteIn = h('input', { placeholder: 'မှတ်ချက် (ဥပမာ စာရင်းစစ်ပြီး ချောစုထံ အပ်နှံ)' });
         const balInfo = h('small', { style: 'display:block;margin-top:4px;color:var(--navy);font-weight:700' }, '');
-        const syncBal = () => { balInfo.textContent = PAY[fromSel.value] + ' လက်ရှိစာရင်းလက်ကျန်: ' + money(curBalOf(fromSel.value)); };
+        const syncBal = () => { balInfo.textContent = accountLabel(fromSel.value) + ' လက်ရှိလက်ကျန်: ' + money(curBalOf(fromSel.value)); };
         fromSel.onchange = syncBal; syncBal();
 
+        const accountRows = ACCOUNT_KEYS.map(k => h('div', { class: 'li' },
+          h('span', {}, accountLabel(k)),
+          h('b', {}, money(curBalOf(k)))
+        ));
+        const totalBusinessFunds = ACCOUNT_KEYS.reduce((sum,k) => sum + curBalOf(k), 0);
         const allOutBtn = h('button', { class: 'n', style: 'margin-top:6px', onclick: () => { amtIn.value = Math.max(Math.round(curBalOf(fromSel.value)), 0); } }, 'လက်ကျန်အကုန် ပြောင်းမည်');
         const xferBtn = h('button', {
           class: 'o',
@@ -4217,13 +4225,15 @@
             const f = fromSel.value, t = toSel.value, a = parseFloat(amtIn.value);
             if (f === t) return note(msg, 'ထုတ်မယ့်အကောင့်နဲ့ ထည့်မယ့်အကောင့် မတူရပါ။');
             if (!(a > 0)) return note(msg, 'ငွေပမာဏ ထည့်ပါ။');
-            if (!(await uiConfirm(PAY[f] + ' ထဲက ' + money(a) + ' ကို ထုတ်ပြီး ' + PAY[t] + ' ထဲ ပြောင်းထည့်မလား?\n(အရောင်းနှင့် စရိတ်စာရင်းထဲ မရောပါ)'))) return;
+            const available = curBalOf(f);
+            if (a > available + 0.001) return note(msg, 'လက်ကျန်ငွေ မလုံလောက်ပါ။ ရနိုင်သောလက်ကျန်: ' + money(available));
+            if (!(await uiConfirm(accountLabel(f) + ' ထဲက ' + money(a) + ' ကို ထုတ်ပြီး ' + accountLabel(t) + ' ထဲ ပြောင်းထည့်မလား?\\n(ဆိုင်ပိုင်ငွေစာရင်းအတွင်း ပြောင်းရွှေ့ခြင်းသာဖြစ်ပြီး အရောင်း/စရိတ်/P&L မထိခိုက်ပါ)'))) return;
             xferBtn.disabled = true;
             try {
               await add('cf', { id: uuid(), at: Date.now(), type: 'xfer', from: f, to: t, amt: a, note: noteIn.value.trim() });
               await reload();
               viewExp(dv, 3);
-              note(msg, PAY[f] + ' မှ ' + PAY[t] + ' သို့ ' + money(a) + ' ပြောင်းထည့်ပြီးပါပြီ။', 1);
+              note(msg, accountLabel(f) + ' မှ ' + accountLabel(t) + ' သို့ ' + money(a) + ' ပြောင်းထည့်ပြီးပါပြီ။', 1);
             } catch (e) { xferBtn.disabled = false; note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
           }
         }, 'ငွေလွှဲပြောင်းမှု မှတ်မည်');
@@ -4232,8 +4242,14 @@
         app.append(
           tabs,
           h('div', { class: 'card' },
-            h('b', {}, 'အကောင့်အချင်းချင်း ငွေလွှဲပြောင်းခြင်း (KPay ↔ ငွေသား)'),
-            h('small', {}, 'KPay ထဲက ငွေထုတ်ပြီး ငွေသားထဲ ပြောင်းထည့်တဲ့အခါမျိုးမှာ သုံးပါ။ အရောင်းစာရင်းရော စရိတ်စာရင်းပါ မထိခိုက်ဘဲ လက်ကျန်ချင်းပဲ ပြောင်းပေးပါမယ်။'),
+            h('b', {}, 'ဆိုင်ပိုင်ငွေ စုစုပေါင်းလက်ကျန်'),
+            h('h2', { style: 'font-size:26px;color:var(--ok);margin:8px 0' }, money(totalBusinessFunds)),
+            h('small', {}, 'Cash Drawer + Chaw Su Wai Wallet (Cash / KPay / AYA Pay / Wave Pay)။ အကောင့်အချင်းချင်း လွှဲပြောင်းခြင်းသည် စုစုပေါင်းလက်ကျန်ကို မပြောင်းလဲစေပါ။'),
+            ...accountRows
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, 'ဆိုင် Cash Drawer နှင့် Chaw Su Wai Wallet အကြား ငွေလွှဲပြောင်းခြင်း'),
+            h('small', {}, 'ချောစုက စာရင်းစစ်ပြီး ဆိုင်ပိုင်ငွေကို ထိန်းသိမ်းသိမ်းဆည်းသည့်အခါ Wallet အကောင့်သို့ လွှဲပါ။ Wallet ထဲက ဆိုင်သို့ ပြန်အပ်လျှင်လည်း အပြန်အလှန် မှတ်တမ်းတင်နိုင်ပါသည်။ ဤလွှဲပြောင်းမှုသည် အရောင်း၊ စရိတ်နှင့် P&L ကို မထိခိုက်ပါ။'),
             h('label', {}, 'ဘယ်ကနေ ထုတ်မလဲ (From)'), fromSel, balInfo,
             h('label', {}, 'ဘယ်ထဲ ထည့်မလဲ (To)'), toSel,
             h('label', {}, 'ငွေပမာဏ'), amtIn, allOutBtn,
@@ -4243,7 +4259,7 @@
           msg,
           h('h2', {}, 'ငွေလွှဲမှတ်တမ်း'),
           h('div', { class: 'card' }, xfers.length ? xfers.map(x => h('div', { class: 'li' },
-            h('span', {}, dkey(x.at) + ' ' + tm(x.at) + ' · ' + PAY[x.from] + ' → ' + PAY[x.to] + (x.note ? ' (' + x.note + ')' : '')),
+            h('span', {}, dkey(x.at) + ' ' + tm(x.at) + ' · ' + accountLabel(x.from) + ' → ' + accountLabel(x.to) + (x.note ? ' (' + x.note + ')' : '')),
             h('span', {}, h('b', {}, money(x.amt)), ' ', h('button', {
               class: 'g',
               onclick: async () => {
@@ -4352,6 +4368,11 @@
           else if ((e.refund || 0) < 0) rentInByM[e.retMethod] += Math.abs(e.refund);
         }
       });
+      const walletCashOpen = cf.filter(e => e.type === 'xfer' && !e.voided && e.at < a)
+        .reduce((sum,e) => sum + (e.to === 'wallet_cash' ? Number(e.amt)||0 : 0) - (e.from === 'wallet_cash' ? Number(e.amt)||0 : 0), 0);
+      const walletCashIn = cf.filter(e => e.type === 'xfer' && !e.voided && e.to === 'wallet_cash' && e.at >= a && e.at <= b).reduce((sum,e) => sum + (Number(e.amt)||0),0);
+      const walletCashOut = cf.filter(e => e.type === 'xfer' && !e.voided && e.from === 'wallet_cash' && e.at >= a && e.at <= b).reduce((sum,e) => sum + (Number(e.amt)||0),0);
+      const walletCashEnd = walletCashOpen + walletCashIn - walletCashOut;
       const xferInByM = { cash: 0, kpay: 0, wave: 0, aya: 0 }, xferOutByM = { cash: 0, kpay: 0, wave: 0, aya: 0 };
       cf.filter(e => e.type === 'xfer' && !e.voided).forEach(e => {
         if (e.at >= a && e.at <= b) {
@@ -4409,7 +4430,7 @@
         const sIn = MTH.reduce((x, m) => x + pin[m], 0), cIn = MTH.reduce((x, m) => x + col[m] + compInByM[m] + facRefByM[m], 0), lIn = MTH.reduce((x, m) => x + loanInByM[m], 0);
         const dIn = MTH.reduce((x, m) => x + depInByM[m], 0), rIn = MTH.reduce((x, m) => x + rentInByM[m], 0);
         const oOut = MTH.reduce((x, m) => x + om[m], 0), lOut = MTH.reduce((x, m) => x + loanOutByM[m], 0), gOut = MTH.reduce((x, m) => x + gasRefByM[m], 0), dOut = MTH.reduce((x, m) => x + depOutByM[m], 0);
-        const clo = sumOp + sIn + cIn + lIn + dIn + rIn - oOut - lOut - gOut - dOut;
+        const clo = sumOp + sIn + cIn + lIn + dIn + rIn - oOut - lOut - gOut - dOut + walletCashEnd;
 
         const card = (m, i) => {
           const op = ops[i], ex = op === null ? null : op + pin[m] + col[m] + compInByM[m] + facRefByM[m] + loanInByM[m] + depInByM[m] + rentInByM[m] + xferInByM[m] - om[m] - loanOutByM[m] - gasRefByM[m] - depOutByM[m] - xferOutByM[m];
@@ -4443,10 +4464,11 @@
           );
         };
         body = [
-          h('button', { class: 'n', style: 'width:100%;margin-bottom:8px;padding:10px;font-weight:700', onclick: () => viewExp(k, 3) }, '⇄ KPay ↔ ငွေသား ငွေလွှဲပြောင်းမည်'),
+          h('button', { class: 'n', style: 'width:100%;margin-bottom:8px;padding:10px;font-weight:700', onclick: () => viewExp(k, 3) }, '⇄ ဆိုင်ငွေ ↔ Wallet ငွေလွှဲပြောင်းမည်'),
           h('div', { class: 'card' },
             h('b', {}, 'ငွေစာရင်း (စုစုပေါင်း)'),
             row('အဖွင့်ငွေ', money(sumOp)),
+            row('Chaw Su Wai Wallet — ငွေသား လက်ကျန်', money(walletCashEnd)),
             row('+ ရောင်းရငွေ (ယနေ့ငွေဝင်)', money(sIn)),
             row('+ ကြွေးကောက်ရငွေ', money(cIn)),
             dIn > 0 ? row('+ O2 အိုးငှား စဘော်လက်ခံ', money(dIn), 'var(--navy)') : '',
