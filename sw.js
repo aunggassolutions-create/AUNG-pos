@@ -1,8 +1,8 @@
-// AUNG Gas Solutions POS v24-s47-dev Service Worker
+// AUNG Gas Solutions POS v24-s48-dev Service Worker
 // Development-only cache namespace. Production caches are never selected for deletion.
 const CACHE_PREFIX = 'aung-gas-pos-dev-';
-const CACHE_NAME = 'aung-gas-pos-dev-v24-s47';
-const APP_SHELL = ['./','./index.html','./manifest.webmanifest','./icon-192.png'];
+const CACHE_NAME = 'aung-gas-pos-dev-v24-s48';
+const APP_SHELL = ['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./logo.png'];
 self.addEventListener('install', event => {
   event.waitUntil((async()=>{
     const cache=await caches.open(CACHE_NAME);
@@ -26,7 +26,7 @@ self.addEventListener('fetch', event => {
   const url=new URL(req.url), scope=new URL(self.registration.scope);
   if(url.origin!==scope.origin||!url.href.startsWith(scope.href)) return;
   if(url.hostname==='script.google.com'||url.hostname==='script.googleusercontent.com') return;
-  const isShell=APP_SHELL.some(p=>new URL(p,scope).href===url.href)||url.pathname.endsWith('/index.html')||url.pathname.endsWith('/manifest.webmanifest')||url.pathname.endsWith('/icon-192.png');
+  const isShell=APP_SHELL.some(p=>new URL(p,scope).href===url.href)||url.pathname.endsWith('/index.html')||url.pathname.endsWith('/manifest.webmanifest')||url.pathname.endsWith('/icon-192.png')||url.pathname.endsWith('/icon-512.png')||url.pathname.endsWith('/logo.png');
   if(!isShell) return;
   event.respondWith((async()=>{
     const cache=await caches.open(CACHE_NAME);
