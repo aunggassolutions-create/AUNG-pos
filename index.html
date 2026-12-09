@@ -1579,6 +1579,7 @@
       // Invoice-first checkout: payment method is chosen only when money is collected.
       const pay = h('select', {}, [
         h('option', { value: 'pending' }, 'ပုံမှန်ဘောင်ချာ — နောက်မှ ငွေလက်ခံမည်'),
+        h('option', { value: 'credit' }, 'အကြွေးရောင်း (Customer အကြွေးစာရင်းထဲ တန်းဝင်မည်)'),
         h('option', { value: 'dropoff' }, 'ထားခဲ့ဗူး/အိုး — လာယူချိန်မှ ရောင်းချမည်')
       ]);
       const cust = h('input', { list: 'cl', placeholder: 'Customer Name (မထည့်လည်းရ)', autocomplete: 'off', style: 'margin-top:8px' });
@@ -1609,6 +1610,12 @@
           wayInfo.textContent = orderGasViss >= 2
             ? ('✓ Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ ပါဝင်သဖြင့် Way 1 ခေါက် (' + money(wayRate) + ') မှတ်ပေးပါမည်။')
             : ('Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ (2 ပိဿာအောက် ဖြစ်သဖြင့် Way ခ မတွက်ပါ)။');
+          tagIn.style.display = 'none';
+          cust.style.display = 'block';
+        } else if (pay.value === 'credit') {
+          pHint.style.display = 'block';
+          pHint.textContent = 'အကြွေးရောင်းချမှုဖြစ်ပါသည်။ Customer အမည် မဖြစ်မနေထည့်ရမည်ဖြစ်ပြီး ဖောက်သည်၏ အကြွေးလက်ကျန်ထဲ တန်းဝင်ပါမည်။';
+          riderBox.style.display = 'none';
           tagIn.style.display = 'none';
           cust.style.display = 'block';
         } else if (pay.value === 'dropoff') {
@@ -1712,7 +1719,7 @@
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
         // Every ordinary sale is first saved as an unpaid invoice. Payment channels
         // and partial/split collections are recorded later from the invoice settlement screen.
-        const parts = [{ m: pm === 'dropoff' ? 'dropoff' : 'pending', a: total }];
+        const parts = [{ m: pm === 'dropoff' ? 'dropoff' : (pm === 'credit' ? 'credit' : 'pending'), a: total }];
         const hasCr = parts.some(x => x.m === 'credit');
         if (hasCr) {
           if (!c) return note(msg, 'ကြွေးအတွက် Customer Name ထည့်ပါ။');
@@ -1854,7 +1861,11 @@
               h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + ' · ' + payLabel(s) + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
               h('span', {},
                 h('b', { class: s.voided ? 'void' : '' }, money(stotal(s))), ' ',
-                (!s.voided && partsOf(s).some(x => x.m === 'pending')) ? h('button', { style: 'padding:4px 10px;font-size:13px', onclick: () => viewSettle(s.id) }, 'ငွေရပြီ') : '', ' ',
+                (!s.voided && partsOf(s).some(x => x.m === 'pending'))
+                  ? (pendingRemaining(s) > 0.5
+                    ? h('button', { style: 'padding:4px 10px;font-size:13px', onclick: () => viewSettle(s.id) }, pendingCollected(s) > 0.5 ? 'ကျန်ငွေလက်ခံ' : 'ငွေရပြီ')
+                    : h('span', { class: 'tag ok', style: 'margin-left:4px' }, 'ငွေရှင်းပြီး'))
+                  : '', ' ',
                 s.voided ? '' : h('button', { class: 'g', style: 'color:var(--navy);border-color:var(--navy)', onclick: () => printSale(s) }, 'Print'), ' ',
                 s.voided ? '' : h('button', {
                   class: 'g',
