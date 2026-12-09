@@ -1,7 +1,7 @@
-// AUNG Gas Solutions POS v24-s44-dev Service Worker
+// AUNG Gas Solutions POS v24-s45-dev Service Worker
 // Development-only cache namespace. Production caches are never selected for deletion.
 const CACHE_PREFIX = 'aung-gas-pos-dev-';
-const CACHE_NAME = 'aung-gas-pos-dev-v24-s44';
+const CACHE_NAME = 'aung-gas-pos-dev-v24-s45';
 const APP_SHELL = ['./','./index.html','./manifest.webmanifest','./icon-192.png'];
 self.addEventListener('install', event => {
   event.waitUntil((async()=>{

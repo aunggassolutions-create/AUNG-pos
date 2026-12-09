@@ -824,7 +824,7 @@
       wave: 'Wave Pay',
       aya: 'AyA Pay',
       credit: 'ကြွေး',
-      pending: 'COD (ပို့ပြီးငွေချေ)',
+      pending: 'မရှင်းရသေးသော ဘောင်ချာ',
       dropoff: 'ထားခဲ့ဗူး/အိုး (လာယူမှရှင်း)'
     };
     const payOf = s => s.pay || 'cash';
@@ -1369,7 +1369,7 @@
           class: 'msg',
           style: 'background:#FFF3E8;color:#9A4308;display:flex;justify-content:space-between;align-items:center;gap:8px'
         },
-          h('span', {}, 'COD (ငွေမရသေး) · ' + dkey(s.at) + ' ' + tm(s.at) + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(pendingRemaining(s)) + ' · ' + (pendingCollected(s) > 0 ? 'တစ်စိတ်တစ်ပိုင်း ရပြီး' : 'မရသေး')) ,
+          h('span', {}, 'မရှင်းရသေးသော ဘောင်ချာ · ' + dkey(s.at) + ' ' + tm(s.at) + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(pendingRemaining(s)) + ' · ' + (pendingCollected(s) > 0 ? 'တစ်စိတ်တစ်ပိုင်း ရပြီး' : 'မရသေး')) ,
           h('button', { style: 'padding:6px 10px;white-space:nowrap', onclick: () => viewSettle(s.id) }, 'ငွေလက်ခံမည်')
         ));
       });
@@ -1576,8 +1576,12 @@
       qty.oninput = updateCylWtPreview;
       cylWtIn.oninput = updateCylWtPreview;
 
-      const pay = h('select', {}, Object.entries(PAY).map(([k, v]) => h('option', { value: k }, v)).concat([h('option', { value: 'split' }, 'ခွဲရှင်း (၂ မျိုး)')]));
-      const cust = h('input', { list: 'cl', placeholder: 'Customer Name (ကြွေးဆိုရင် လိုအပ်)', autocomplete: 'off', style: 'margin-top:8px' });
+      // Invoice-first checkout: payment method is chosen only when money is collected.
+      const pay = h('select', {}, [
+        h('option', { value: 'pending' }, 'ပုံမှန်ဘောင်ချာ — နောက်မှ ငွေလက်ခံမည်'),
+        h('option', { value: 'dropoff' }, 'ထားခဲ့ဗူး/အိုး — လာယူချိန်မှ ရောင်းချမည်')
+      ]);
+      const cust = h('input', { list: 'cl', placeholder: 'Customer Name (မထည့်လည်းရ)', autocomplete: 'off', style: 'margin-top:8px' });
       const riderIn = h('input', { list: 'rider-dl', placeholder: 'Delivery ပို့သူအမည် (ဥပမာ ကိုမျိုး၊ ဇော်ဇော်)', autocomplete: 'off' });
       const wayInfo = h('small', { style: 'display:block;margin-top:3px;font-weight:700' }, '');
       const riderBox = h('div', { style: 'display:none;margin-top:8px;padding:8px;background:#FFF3E8;border:1px solid #FDBA74;border-radius:7px' },
@@ -1706,14 +1710,9 @@
         if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AyA / ကြွေး / COD ကို သုံးပါ။');
         const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
-        let parts;
-        if (pm === 'split') {
-          const a = parseFloat(aA.value);
-          if (!(total > 0)) return note(msg, 'FOC သက်သက်ဆိုရင် ခွဲရှင်းမရွေးပါနဲ့။');
-          if (!(a > 0 && a < total)) return note(msg, 'ပထမနည်းလမ်း ပမာဏက 0 ထက်ကြီးပြီး စုစုပေါင်းထက် ငယ်ရမယ်။');
-          if (sA.value === sB.value) return note(msg, 'နည်းလမ်း နှစ်ခု မတူရပါ။');
-          parts = [{ m: sA.value, a: a }, { m: sB.value, a: total - a }];
-        } else parts = [{ m: pm, a: total }];
+        // Every ordinary sale is first saved as an unpaid invoice. Payment channels
+        // and partial/split collections are recorded later from the invoice settlement screen.
+        const parts = [{ m: pm === 'dropoff' ? 'dropoff' : 'pending', a: total }];
         const hasCr = parts.some(x => x.m === 'credit');
         if (hasCr) {
           if (!c) return note(msg, 'ကြွေးအတွက် Customer Name ထည့်ပါ။');
@@ -1785,7 +1784,7 @@
           const nm = !hist && asg.some(l => !l.ownFillId && ((l.alloc || []).some(x => !x.cyl) || (l.o2alloc || []).some(x => !x.cyl)));
           lines = [];
           saleId = uuid();
-          pay.value = 'cash';
+          pay.value = 'pending';
           cust.value = '';
           riderIn.value = '';
           cylWtIn.value = '';
@@ -1908,7 +1907,9 @@
         h('div', { class: 'card' },
           list, tot,
           h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
-          h('label', {}, 'ငွေပေးချေမှု'), pay, pHint, riderBox, split, cust, tagIn,
+          h('label', {}, 'ဘောင်ချာအမျိုးအစား'), pay,
+          h('small', {}, 'ပုံမှန်ဘောင်ချာကို အရင်သိမ်းပါမည်။ ငွေရရှိသည့်အခါ ဘောင်ချာစာရင်းမှ “ငွေလက်ခံမည်” ကိုနှိပ်ပြီး Cash / KPay / Wave / AYA ကို ရွေးပါ။'),
+          pHint, riderBox, cust, tagIn,
           h('label', { style: 'display:flex;align-items:center' }, prt, 'ဘောင်ချာ print ထုတ်မည်'),
           save
         ),
@@ -4489,6 +4490,27 @@
         const stCheck = h('select', {}, h('option', { value: 'ok' }, 'ပစ္စည်းလက်ကျန် စာရင်းအတိုင်း ကိုက်ညီပါသည်'), h('option', { value: 'diff' }, 'ကွာဟချက် ရှိပါသည် (မှတ်ချက်ထည့်မည်)'));
         const closeNote = h('input', { placeholder: 'မှတ်ချက် / ကွာဟရသည့် အကြောင်းရင်း (မရှိရင် ဗလာထား)' });
         const prevClose = cf.filter(e => e.type === 'dayclose' && e.date === k).sort((x, y) => y.at - x.at)[0];
+        const prevDateObj = new Date(k + 'T12:00:00');
+        prevDateObj.setDate(prevDateObj.getDate() - 1);
+        const prevDateKey = dkey(prevDateObj.getTime());
+        const previousDayClose = cf.filter(e => e.type === 'dayclose' && e.date === prevDateKey).sort((x, y) => y.at - x.at)[0];
+        const existingCashOpen = cf.filter(e => e.type === 'cash_open' && e.date === k).sort((x, y) => y.at - x.at)[0];
+        const carriedDenoms = (existingCashOpen && existingCashOpen.cashDenominations) || (previousDayClose && previousDayClose.cashDenominations) || {};
+        const openDenomInputs = CASH_DENOMS.map(v => h('input', { type:'number', inputmode:'numeric', min:'0', step:'1', value:String(Math.max(0, Math.floor(Number(carriedDenoms[String(v)]) || 0))), placeholder:v.toLocaleString('en-US')+' တန် အရေအတွက်' }));
+        const openDenomTotal = () => CASH_DENOMS.reduce((sum,v,i)=>sum + v * Math.max(0,Math.floor(Number(openDenomInputs[i].value)||0)),0);
+        const openDenomSummary = h('b', {}, 'မနက်ဖွင့် Cash Drawer: ' + money(openDenomTotal()));
+        const refreshOpenDenoms = () => { openDenomSummary.textContent = 'မနက်ဖွင့် Cash Drawer: ' + money(openDenomTotal()); };
+        openDenomInputs.forEach(x=>{x.oninput=refreshOpenDenoms;x.onchange=refreshOpenDenoms;});
+        const saveCashOpen = h('button', { class:'n', onclick:async()=>{
+          if (openDenomInputs.some(x=>x.value.trim()==='' || !Number.isInteger(Number(x.value)) || Number(x.value)<0)) return note(msg,'မနက်ဖွင့် ငွေစက္ကူအရေအတွက်ကို သုညအပါအဝင် မှန်ကန်စွာဖြည့်ပါ။');
+          if (prevClose && prevClose.date === k) return note(msg,'ဒီနေ့စာရင်းပိတ်ပြီးသားဖြစ်သောကြောင့် အဖွင့်ငွေကို ပြန်မပြင်နိုင်ပါ။');
+          if (!(await uiConfirm(k+' မနက်ဖွင့် Cash Drawer '+money(openDenomTotal())+' ကို မှတ်တမ်းတင်မလား? ယခင်နေ့ Closing ကို မပြင်ပါ။'))) return;
+          const now=Date.now();
+          try {
+            await run(['cf'],'readwrite',t=>t.objectStore('cf').put({ id:'cash-open-'+k, at:now, type:'cash_open', date:k, cashDenominations:Object.fromEntries(CASH_DENOMS.map((v,i)=>[String(v),Math.floor(Number(openDenomInputs[i].value)||0)])), cashDrawerCount:openDenomTotal(), carriedFrom: previousDayClose ? previousDayClose.date : null }));
+            await reload(); viewReport(k,5); note($('#app').querySelector('.msg') || msg,'မနက်ဖွင့်ငွေကို သီးခြားမှတ်တမ်းတင်ပြီးပါပြီ။ မနေ့က Closing ကို မပြောင်းပါ။',1);
+          } catch(e) { note(msg,'မနက်ဖွင့်ငွေ မသိမ်းနိုင်ပါ: '+(e&&e.message||e)); }
+        }}, existingCashOpen ? 'ယနေ့ အဖွင့်ငွေ ပြင်ဆင်သိမ်းမည်' : 'ယနေ့ အဖွင့်ငွေ သိမ်းမည်');
 
         const closeDayBtn = h('button', {
           class: 'o',
@@ -4544,6 +4566,13 @@
         }, 'လက်ကျန်ချိန်ညှိပြီး ယနေ့စာရင်း ပိတ်မည်');
 
         body = [
+          h('div', { class:'card' },
+            h('b', {}, '၀။ မနက်ဖွင့် Cash Drawer — ငွေစက္ကူအလိုက် ရေတွက်ရန်'),
+            h('small', {}, previousDayClose ? 'မနေ့ ('+prevDateKey+') Closing ငွေစက္ကူအရေအတွက်ကို အလိုအလျောက်ယူထားပါသည်။ ယနေ့အမှန်တကယ် အဖွင့်ငွေနဲ့ မတူပါက ပြင်ပြီး သိမ်းနိုင်သည်။ မနေ့က Closing မှတ်တမ်းကို မပြောင်းပါ။' : 'မနေ့က Closing မှတ်တမ်းမတွေ့ပါ။ ယနေ့မနက် အမှန်တကယ်ရှိသော ငွေစက္ကူအရေအတွက်ကို ထည့်ပါ။'),
+            existingCashOpen ? h('div',{class:'msg k'},'✓ ယနေ့အဖွင့်ငွေ မှတ်တမ်းရှိပြီးပါပြီ။ ပြန်ရေတွက်ပြီး ပြင်ဆင်နိုင်သည်။') : '',
+            ...CASH_DENOMS.map((v,i)=>h('div',{},h('label',{},v.toLocaleString('en-US')+' ကျပ်တန် အရေအတွက်'),openDenomInputs[i])),
+            openDenomSummary, saveCashOpen
+          ),
           prevClose ? h('div', { class: 'msg k' }, '✓ ' + k + ' အတွက် စာရင်းပိတ်ပြီးသား (' + prevClose.status + ') · ငွေ ' + money(prevClose.cashPhys)) : '',
           h('div', { class: 'card' },
             h('b', {}, '၁။ Cash Drawer — ငွေစက္ကူအလိုက် ရေတွက်ရန်'),
