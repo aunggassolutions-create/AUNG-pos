@@ -1595,9 +1595,13 @@
       qty.oninput = updateCylWtPreview;
       cylWtIn.oninput = updateCylWtPreview;
 
-      // Invoice-first checkout: payment method is chosen only when money is collected.
+      // Quick checkout: ordinary sales are settled now; use the separate invoice-first action only when payment will come later.
       const pay = h('select', {}, [
-        h('option', { value: 'pending' }, 'ပုံမှန်ဘောင်ချာ — နောက်မှ ငွေလက်ခံမည်'),
+        h('option', { value: 'cash' }, 'ငွေသား'),
+        h('option', { value: 'kpay' }, 'KPay'),
+        h('option', { value: 'wave' }, 'Wave Pay'),
+        h('option', { value: 'aya' }, 'AYA Pay'),
+        h('option', { value: 'split' }, 'ခွဲရှင်း (၂ မျိုး)'),
         h('option', { value: 'credit' }, 'အကြွေးရောင်း (Customer အကြွေးစာရင်းထဲ တန်းဝင်မည်)'),
         h('option', { value: 'dropoff' }, 'ထားခဲ့ဗူး/အိုး — လာယူချိန်မှ ရောင်းချမည်')
       ]);
@@ -1621,41 +1625,31 @@
       const sync = () => {
         const orderGasViss = lines.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
         const wayRate = Number(cfg.delivWayRate) || 300;
-        if (pay.value === 'pending') {
+        const isDropoff = pay.value === 'dropoff';
+        const isCredit = pay.value === 'credit' || (pay.value === 'split' && [sA.value, sB.value].includes('credit'));
+        if (isCredit) {
           pHint.style.display = 'block';
-          pHint.textContent = 'Delivery ပို့ပြီး ငွေရတဲ့အခါ "ငွေရပြီ" နှိပ်ပါ။';
-          riderBox.style.display = 'block';
-          wayInfo.style.color = orderGasViss >= 2 ? 'var(--ok)' : '#5A6B82';
-          wayInfo.textContent = orderGasViss >= 2
-            ? ('✓ Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ ပါဝင်သဖြင့် Way 1 ခေါက် (' + money(wayRate) + ') မှတ်ပေးပါမည်။')
-            : ('Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ (2 ပိဿာအောက် ဖြစ်သဖြင့် Way ခ မတွက်ပါ)။');
-          tagIn.style.display = 'none';
-          cust.style.display = 'block';
-        } else if (pay.value === 'credit') {
+          pHint.textContent = 'အကြွေးပါဝင်သော ရောင်းချမှုဖြစ်ပါသည်။ Customer အမည် မဖြစ်မနေထည့်ရမည်ဖြစ်ပြီး အကြွေးစာရင်းထဲ တန်းဝင်ပါမည်။';
+          cust.placeholder = 'Customer Name (အကြွေးအတွက် မဖြစ်မနေ)';
+        } else if (isDropoff) {
           pHint.style.display = 'block';
-          pHint.textContent = 'အကြွေးရောင်းချမှုဖြစ်ပါသည်။ Customer အမည် မဖြစ်မနေထည့်ရမည်ဖြစ်ပြီး ဖောက်သည်၏ အကြွေးလက်ကျန်ထဲ တန်းဝင်ပါမည်။ Delivery ပို့သူအမည်ကိုလည်း ထည့်နိုင်ပြီး Way ခ တွက်ချက်မှုတွင် ပါဝင်ပါမည်။';
-          riderBox.style.display = 'block';
-          wayInfo.style.color = orderGasViss >= 2 ? 'var(--ok)' : '#5A6B82';
-          wayInfo.textContent = orderGasViss >= 2
-            ? ('✓ Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ ပါဝင်သဖြင့် Way 1 ခေါက် (' + money(wayRate) + ') မှတ်ပေးပါမည်။')
-            : ('Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ (2 ပိဿာအောက် ဖြစ်သဖြင့် Way ခ မတွက်ပါ)။');
-          tagIn.style.display = 'none';
-          cust.style.display = 'block';
-        } else if (pay.value === 'dropoff') {
-          pHint.style.display = 'block';
-          pHint.textContent = 'ဖောက်သည်စာရင်း (ကြွေး) နှင့် ငွေစာရင်းထဲ မဝင်စေဘဲ အမှတ်အသားနဲ့ သီးသန့်မှတ်ပါမယ်။ လာယူငွေရှင်းမှ အဲဒီနေ့ ရောင်းချမှုထဲ ဝင်ပါမယ်။';
-          riderBox.style.display = 'none';
-          tagIn.style.display = 'block';
-          cust.style.display = 'none';
+          pHint.textContent = 'ဖောက်သည်စာရင်းနှင့် ငွေစာရင်းထဲ မဝင်စေဘဲ အမှတ်အသားနဲ့ သီးသန့်မှတ်ပါမယ်။ လာယူငွေရှင်းမှ အဲဒီနေ့ ရောင်းချမှုထဲ ဝင်ပါမယ်။';
+          cust.placeholder = 'Customer Name (မထည့်လည်းရ)';
         } else {
           pHint.style.display = 'none';
-          riderBox.style.display = 'none';
-          tagIn.style.display = 'none';
-          cust.style.display = 'block';
+          cust.placeholder = 'Customer Name (မထည့်လည်းရ)';
         }
-        const sp = pay.value === 'split', tt = lines.reduce((x, l) => x + amt(l), 0), a = parseFloat(aA.value) || 0;
-        split.style.display = sp ? 'block' : 'none';
+        riderBox.style.display = isDropoff ? 'none' : 'block';
+        tagIn.style.display = isDropoff ? 'block' : 'none';
+        cust.style.display = isDropoff ? 'none' : 'block';
+        wayInfo.style.color = orderGasViss >= 2 ? 'var(--ok)' : '#5A6B82';
+        wayInfo.textContent = orderGasViss >= 2
+          ? ('✓ Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ ပါဝင်သဖြင့် ပို့သူအမည်ထည့်ထားပါက Way 1 ခေါက် (' + money(wayRate) + ') မှတ်ပေးပါမည်။')
+          : ('Gas ' + (Math.round(orderGasViss * 100) / 100) + ' ပိဿာ (2 ပိဿာအောက် ဖြစ်သဖြင့် Way ခ မတွက်ပါ)။');
+        split.style.display = pay.value === 'split' ? 'block' : 'none';
+        const tt = lines.reduce((x, l) => x + amt(l), 0), a = parseFloat(aA.value) || 0;
         bInfo.textContent = 'ကျန်ငွေ: ' + money(Math.max(tt - a, 0)) + (a > tt ? ' (ပမာဏ များနေပါတယ်)' : '');
+        invoiceFirst.style.display = (isDropoff || isCredit) ? 'none' : 'block';
       };
       pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
 
@@ -1677,6 +1671,7 @@
 
       const msg = h('div'), list = h('div'), tot = h('div', { class: 'tot' });
       const save = h('button', { class: 'o' }, 'ရောင်းချမှု သိမ်းမည်');
+      const invoiceFirst = h('button', { class: 'n', style: 'width:100%;margin-top:8px;background:#FFF3E8;border:1px solid #FDBA74;color:#9A4308;font-weight:700' }, '🧾 ဘောင်ချာအရင်ထုတ်မယ် (နောက်မှငွေလက်ခံ)');
       const today = h('div');
 
       const draw = () => {
@@ -1691,6 +1686,7 @@
         )));
         tot.textContent = 'စုစုပေါင်း ' + money(lines.reduce((s, l) => s + amt(l), 0));
         save.disabled = !lines.length;
+        invoiceFirst.disabled = !lines.length;
         sync();
       };
 
@@ -1731,18 +1727,23 @@
         draw();
       };
 
-      save.onclick = async () => {
+      const saveSale = async (invoiceFirstMode = false) => {
         if (saving || !lines.length) return;
-        const total = lines.reduce((s, l) => s + amt(l), 0), pm = pay.value;
+        const total = lines.reduce((s, l) => s + amt(l), 0), pm = invoiceFirstMode ? 'pending' : pay.value;
         const isLeadSale = lines.length > 0 && lines.every(l => l.isLeadShare);
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
-        const rider = ['pending', 'credit'].includes(pm) ? riderIn.value.trim() : '';
-        if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AyA / ကြွေး / နောက်မှငွေလက်ခံရန် ကို သုံးပါ။');
+        const rider = pm === 'dropoff' ? '' : riderIn.value.trim();
+        if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AYA / ကြွေး / ဘောင်ချာအရင်ထုတ်မယ် ကို သုံးပါ။');
         const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
-        // Every ordinary sale is first saved as an unpaid invoice. Payment channels
-        // and partial/split collections are recorded later from the invoice settlement screen.
-        const parts = [{ m: pm === 'dropoff' ? 'dropoff' : (pm === 'credit' ? 'credit' : 'pending'), a: total }];
+        let parts;
+        if (pm === 'dropoff') parts = [{ m: 'dropoff', a: total }];
+        else if (pm === 'pending') parts = [{ m: 'pending', a: total }];
+        else if (pm === 'split') {
+          const a = Number(aA.value);
+          if (!(a > 0 && a < total) || sA.value === sB.value) return note(msg, 'ခွဲရှင်းပမာဏသည် စုစုပေါင်းထက်ငယ်ရမည်၊ နည်းလမ်း ၂ မျိုးလည်း မတူရပါ။');
+          parts = [{ m: sA.value, a }, { m: sB.value, a: total - a }];
+        } else parts = [{ m: pm, a: total }];
         const hasCr = parts.some(x => x.m === 'credit');
         if (hasCr) {
           if (!c) return note(msg, 'ကြွေးအတွက် Customer Name ထည့်ပါ။');
@@ -1760,6 +1761,7 @@
         if (!(await guardMonthLock(at, msg))) return;
         saving = true;
         save.disabled = true;
+        invoiceFirst.disabled = true;
         let pa = null, done = null;
         const hist = isPast(dIn.value) && hCb.checked;
         try {
@@ -1781,7 +1783,7 @@
           }
           const orderGasViss = asg.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
           const wayRate = Number(cfg.delivWayRate) || 300;
-          const isQualifyingWay = ['pending', 'credit'].includes(pm) && !!rider && orderGasViss >= 2;
+          const isQualifyingWay = pm !== 'dropoff' && !!rider && orderGasViss >= 2;
           const sale = {
             id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
             cust: c || null, tag: tg || null, delivBy: rider || null,
@@ -1810,11 +1812,11 @@
           });
           done = asg;
           if (newCust) await add('cf', { id: uuid(), at: Date.now(), type: 'cust', name: c, phone: '' });
-          if (prt.checked && !isPast(dIn.value)) pa = sale;
+          if ((invoiceFirstMode || prt.checked) && !isPast(dIn.value)) pa = sale;
           const nm = !hist && asg.some(l => !l.ownFillId && ((l.alloc || []).some(x => !x.cyl) || (l.o2alloc || []).some(x => !x.cyl)));
           lines = [];
           saleId = uuid();
-          pay.value = 'pending';
+          pay.value = 'cash';
           cust.value = '';
           riderIn.value = '';
           cylWtIn.value = '';
@@ -1823,7 +1825,7 @@
           updateCylWtPreview();
           sync();
           await reload();
-          note(msg, (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + 'သိမ်းပြီးပါပြီ။' + (isQualifyingWay ? ' (' + rider + ' Way 1 ခေါက် မှတ်ပြီး)' : '') + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
+          note(msg, (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + (invoiceFirstMode ? 'ဘောင်ချာအရင်ထုတ်ပြီး သိမ်းထားပါပြီ။ ငွေရသည့်အခါ အရောင်းစာရင်းမှ ငွေလက်ခံပါ။' : 'ရောင်းချမှု သိမ်းပြီးပါပြီ။') + (isQualifyingWay ? ' (' + rider + ' Way 1 ခေါက် မှတ်ပြီး)' : '') + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
         } catch (e) {
           if (e && e.message === 'CANCELLED') note(msg, 'ရောင်းချမှု မသိမ်းရသေးပါ (ပယ်ဖျက်လိုက်ပါသည်)။');
           else if (e && e.name === 'ConstraintError') {
@@ -1838,6 +1840,8 @@
         if (pa) printSale(pa);
         if (done && !hist) await lowCheck(done);
       };
+      save.onclick = () => saveSale(false);
+      invoiceFirst.onclick = () => saveSale(true);
 
       const drawToday = () => {
         const s0 = new Date(); s0.setHours(0, 0, 0, 0);
@@ -1979,11 +1983,12 @@
         h('div', { class: 'card' },
           list, tot,
           h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
-          h('label', {}, 'ဘောင်ချာအမျိုးအစား'), pay,
-          h('small', {}, 'ပုံမှန်ဘောင်ချာကို အရင်သိမ်းပါမည်။ ငွေရရှိသည့်အခါ ဘောင်ချာစာရင်းမှ “ငွေလက်ခံမည်” ကိုနှိပ်ပြီး Cash / KPay / Wave / AYA ကို ရွေးပါ။'),
+          h('label', {}, 'ငွေပေးချေမှုနည်းလမ်း / အရောင်းအမျိုးအစား'), pay,
           pHint, riderBox, cust, tagIn,
-          h('label', { style: 'display:flex;align-items:center' }, prt, 'ဘောင်ချာ print ထုတ်မည်'),
-          save
+          h('label', { style: 'display:flex;align-items:center' }, prt, 'ပုံမှန်ရောင်းချမှုတွင် ဘောင်ချာ print ထုတ်မည်'),
+          save,
+          invoiceFirst,
+          h('small', { style: 'display:block;margin-top:5px;color:#5A6B82' }, 'ယခုငွေလက်ခံပြီး ရောင်းချခြင်း သို့မဟုတ် ကြွေးရောင်းခြင်းအတွက် အပေါ်ကနည်းလမ်းကိုရွေးပြီး “ရောင်းချမှု သိမ်းမည်” ကိုနှိပ်ပါ။ ငွေမရသေးဘဲ ဘောင်ချာအရင်ပေးလိုလျှင် အောက်ကခလုတ်ကိုနှိပ်ပါ။')
         ),
         today
       );
@@ -3227,7 +3232,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s54-dev (pending collection reconciliation)';
+    const APP_VER = 'v24-s55-dev (quick paid sale + invoice-first action)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
