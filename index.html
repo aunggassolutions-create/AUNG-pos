@@ -3695,6 +3695,7 @@
       shop: 'ဆိုင်အသုံးစရိတ်',
       transport: 'သယ်ယူပို့ဆောင်စရိတ် (ကားခ/ဆီဖိုး)',
       owner: 'အိမ်အသုံးစရိတ် / လစာ',
+      chawsuwai: 'Chaw Su Wai — ပိုင်ရှင်ထုတ်ယူငွေ',
       savings: 'စုငွေ (Savings)',
       other: 'အထွေထွေ အသုံးစရိတ်'
     };
@@ -3877,7 +3878,7 @@
       let opExp = 0;
       exps().forEach(e => {
         if (!inPeriod(e.at)) return;
-        if (e.cat === 'savings' || e.cat === 'factory' || e.isO2Factory || e.isO2Own || e.isRentPayment || /ဆိုင်လခ|rent/i.test(e.desc)) return;
+        if (e.cat === 'savings' || e.cat === 'factory' || e.cat === 'chawsuwai' || e.isO2Factory || e.isO2Own || e.isRentPayment || /ဆိုင်လခ|rent/i.test(e.desc)) return;
         opExp += e.amt;
       });
 
@@ -3968,6 +3969,21 @@
         const cs = h('select', {}, Object.entries(ECAT).map(([k, v]) => h('option', { value: k }, v)));
         const am = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'ငွေပမာဏ' });
         const ms = h('select', {}, MTH.map(k => h('option', { value: k }, PAY[k])));
+        let previousExpenseMethod = ms.value;
+        const ownerDrawHint = h('small', { style: 'display:none;color:var(--navy);font-weight:700;margin-top:5px' },
+          'Chaw Su Wai ပိုင်ရှင်ထုတ်ယူငွေဖြစ်သောကြောင့် Cash Drawer မှသာ ထုတ်ယူမှုအဖြစ် မှတ်တမ်းတင်ပါမည်။ P&L လုပ်ငန်းစရိတ်ထဲ မပါဝင်ပါ။');
+        cs.onchange = () => {
+          if (cs.value === 'chawsuwai') {
+            if (!ms.disabled) previousExpenseMethod = ms.value;
+            ms.value = 'cash';
+            ms.disabled = true;
+            ownerDrawHint.style.display = 'block';
+          } else {
+            ms.disabled = false;
+            if (previousExpenseMethod) ms.value = previousExpenseMethod;
+            ownerDrawHint.style.display = 'none';
+          }
+        };
         const rentCb = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
         const dI = h('input', { type: 'date', max: dkey(Date.now()), value: dv || '' });
         const dW = h('div', { class: 'msg', style: 'background:#FFF3E8;color:#9A4308;display:' + (isPast(dv) ? 'block' : 'none') }, '⚠ အရင်ရက်စာ မှတ်နေတာပါ။ ယနေ့အတွက်ဆိုရင် ရက်စွဲကို ဖျက်ပါ။');
@@ -3981,7 +3997,7 @@
             if (!(a > 0)) return note(msg, 'ငွေပမာဏ ထည့်ပါ (0 ထက်ကြီးရမယ်)။');
             const at = stampAt(dI.value);
             if (!(await guardMonthLock(at, msg))) return;
-            if (!(await uiConfirm(ECAT[cs.value] + ' · ' + d + ' · ' + money(a) + ' (' + PAY[ms.value] + ') မှတ်မလား?'))) return;
+            if (!(await uiConfirm(ECAT[cs.value] + ' · ' + d + ' · ' + money(a) + ' (' + PAY[ms.value] + ')' + (cs.value === 'chawsuwai' ? '\nCash Drawer မှ ပိုင်ရှင်ထုတ်ယူငွေဖြစ်ပြီး P&L လုပ်ငန်းစရိတ်ထဲ မပါဝင်ပါ။' : '') + ' မှတ်မလား?'))) return;
             bt.disabled = true;
             try {
               await add('cf', { id: uuid(), at, type: 'exp', desc: d, cat: cs.value, amt: a, m: ms.value, isRentPayment: rentCb.checked });
@@ -4083,7 +4099,7 @@
             h('label', {}, 'အမျိုးအစား'), cs,
             h('label', {}, 'အကြောင်းအရာ'), ds,
             h('label', {}, 'ငွေပမာဏ'), am,
-            h('label', {}, 'ဘာနဲ့ပေးလဲ'), ms,
+            h('label', {}, 'ဘာနဲ့ပေးလဲ'), ms, ownerDrawHint,
             h('label', { style: 'display:flex;align-items:center;margin-top:8px' }, rentCb, 'ဆိုင်လခ ပေးချေမှု (P&L တွင် နှစ်ခါမနှုတ်ပါ)'),
             h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dI, dW),
             bt
