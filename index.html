@@ -361,7 +361,7 @@
     // 1. VERSION-SAFE INDEXEDDB OPENER + SANDBOX MEMORY FALLBACK + CLOUD SYNC
     // =========================================================================
     const REQUIRED_STORES = ['products', 'sales', 'meta', 'gasEv', 'pays', 'stk', 'cf'];
-    const LOCAL_ONLY_META = new Set(['lastBackup', 'seeded', 'gas2', 'rollingSnapshots', 'preRestoreSnap', 'syncUrl', 'syncSecret', 'lastSyncAt', 'autoSync']);
+    const LOCAL_ONLY_META = new Set(['lastBackup', 'seeded', 'gas2', 'rollingSnapshots', 'preRestoreSnap', 'syncUrl', 'syncSecret', 'lastSyncAt', 'autoSync', 'adminPin', 'owner_auth', 'auto_snapshot_1', 'auto_snapshot_2', 'auto_snapshot_3']);
     let db = null;
     let useMemDb = false;
     const memStore = {};
@@ -370,7 +370,7 @@
     const open = () => new Promise(ok => {
       try {
         if (!window.indexedDB) { useMemDb = true; return ok(null); }
-        const probe = indexedDB.open('aung-gas-pos');
+        const probe = indexedDB.open('aung-gas-pos-dev');
         probe.onerror = () => { useMemDb = true; ok(null); };
         probe.onblocked = () => { useMemDb = true; ok(null); };
         probe.onupgradeneeded = () => {
@@ -387,7 +387,7 @@
           if (missing.length === 0) { ok(d); return; }
           const nextVer = (d.version || 4) + 1;
           d.close();
-          const upg = indexedDB.open('aung-gas-pos', nextVer);
+          const upg = indexedDB.open('aung-gas-pos-dev', nextVer);
           upg.onupgradeneeded = () => {
             const ud = upg.result;
             REQUIRED_STORES.forEach(n => {
@@ -410,7 +410,7 @@
     let syncUrl = '';
     let syncSecret = '';
     let lastSyncAt = null;
-    let autoSyncEnabled = true;
+    let autoSyncEnabled = false;
 
     let isAdmin = false;
     let adminPin = '1234';
@@ -456,12 +456,12 @@
 
     const getSyncUrl = () => {
       if (syncUrl) return syncUrl;
-      try { return localStorage.getItem('aung_sync_url') || ''; } catch (e) { return ''; }
+      try { return localStorage.getItem('aung_dev_sync_url') || ''; } catch (e) { return ''; }
     };
 
     const getSyncSecret = () => {
       if (syncSecret) return syncSecret;
-      try { return localStorage.getItem('aung_sync_secret') || ''; } catch (e) { return ''; }
+      try { return localStorage.getItem('aung_dev_sync_secret') || ''; } catch (e) { return ''; }
     };
 
     const updateSyncBadge = (state, text) => {
@@ -491,14 +491,55 @@
       get: k => { const r = { result: memStore[n].get(k), onsuccess: null }; setTimeout(() => { if (r.onsuccess) r.onsuccess(); }, 0); return r; }
     });
 
+    // Atomically claim an own-gas fill inside the caller's existing readwrite transaction.
+    // The get request and subsequent put stay in the same IndexedDB transaction, so only
+    // one concurrent tab can transition a fill from 'full' to a consumed/delivered state.
+    const claimOwnGasFillInTx = (tx, fillId, nextRecord) => {
+      // The in-memory fallback is not IndexedDB: perform its read/check/write
+      // synchronously so callers cannot continue before the claim is validated.
+      if (useMemDb || !db) {
+        const current = memStore.gasEv.get(fillId);
+        if (!current || current.type !== 'own_gas_fill' || current.voided || current.status !== 'full') {
+          throw Object.assign(new Error('Own Gas Fill မရှိတော့ပါ သို့မဟုတ် အသုံးပြုပြီးပါပြီ။ စာရင်းကို ပြန်ဖွင့်စစ်ပါ။'), { name: 'InvalidStateError' });
+        }
+        tx.objectStore('gasEv').put({ ...current, ...nextRecord, id: current.id });
+        return { result: current };
+      }
+      // IndexedDB read + conditional write remain in the caller's existing readwrite transaction.
+      const store = tx.objectStore('gasEv');
+      const req = store.get(fillId);
+      req.onsuccess = () => {
+        const current = req.result;
+        if (!current || current.type !== 'own_gas_fill' || current.voided || current.status !== 'full') {
+          try { tx.abort(); } catch (_) {}
+          return;
+        }
+        store.put({ ...current, ...nextRecord, id: current.id });
+      };
+      req.onerror = () => { try { tx.abort(); } catch (_) {} };
+      return req;
+    };
+
     const run = (st, mode, fn) => new Promise((ok, no) => {
       if (useMemDb || !db) {
+        // Memory fallback has no native transaction engine. Snapshot every participating
+        // store before a write and restore all of them if the synchronous transaction
+        // callback fails (for example, a duplicate day-close key after earlier adds).
+        // This protects the synchronous write paths used by Daily Closing and stock claims.
+        const snapshots = mode === 'readwrite'
+          ? Object.fromEntries((Array.isArray(st) ? st : [st]).map(n => [n, new Map(
+              Array.from(memStore[n].entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))])
+            )]))
+          : null;
         try {
           const fakeTx = { objectStore: n => makeMemOs(n) };
           const out = fn(fakeTx);
           if (mode === 'readwrite') scheduleAutoSync();
           ok(out);
-        } catch (err) { no(err); }
+        } catch (err) {
+          if (snapshots) Object.entries(snapshots).forEach(([n, snapshot]) => { memStore[n] = snapshot; });
+          no(err);
+        }
         return;
       }
       const t = db.transaction(st, mode);
@@ -1085,8 +1126,23 @@
       return P.map(x => (PAY[x.m] || x.m) + (P.length > 1 ? ' ' + money(x.a) : '')).join(' + ');
     };
     const creditOf = s => partsOf(s).filter(x => x.m === 'credit').reduce((a, x) => a + x.a, 0);
-    const isDropoffUnpaid = s => !s.voided && partsOf(s).some(x => x.m === 'dropoff');
-    const isPendingUnpaid = s => !s.voided && partsOf(s).some(x => x.m === 'pending');
+    // Dropoff partial-return ledger: original sale lines remain immutable.
+    const dropoffReturnedQty = (s, lineIndex) => (s.dropoffReturns || []).reduce((n, r) =>
+      n + (r.lines || []).reduce((q, x) => q + (x.lineIndex === lineIndex ? (Number(x.qty) || 0) : 0), 0), 0);
+    const dropoffRemainingQty = (s, lineIndex) => Math.max(0,
+      (Number(s.lines && s.lines[lineIndex] && s.lines[lineIndex].qty) || 0) - dropoffReturnedQty(s, lineIndex));
+    const dropoffRemainingAmount = s => (s.lines || []).reduce((sum, l, i) => {
+      const originalQty = Number(l.qty) || 0;
+      if (!originalQty || l.foc) return sum;
+      const remaining = dropoffRemainingQty(s, i);
+      return sum + (remaining === 0 ? 0 : (amt(l) * remaining / originalQty));
+    }, 0);
+    const isDropoffSale = s => partsOf(s).some(x => x.m === 'dropoff');
+    const isDropoffUnpaid = s => !s.voided && isDropoffSale(s) &&
+      (s.lines || []).some((l, i) => dropoffRemainingQty(s, i) > 0);
+    const pendingCollected = s => (s.collections || []).reduce((n, c) => n + (Number(c.amount) || 0), 0);
+    const pendingRemaining = s => Math.max(0, stotal(s) - pendingCollected(s));
+    const isPendingUnpaid = s => !s.voided && partsOf(s).some(x => x.m === 'pending') && pendingRemaining(s) > 0.5;
 
     function bkBanner() {
       if (!sales.length) return '';
@@ -1291,8 +1347,8 @@
       const cods = sales.filter(isPendingUnpaid).sort((a, b) => a.at - b.at);
       const cards = [];
       if (drops.length) {
-        const dropQty = drops.reduce((a, s) => a + s.lines.reduce((b, l) => b + l.qty, 0), 0);
-        const dropAmt = drops.reduce((a, s) => a + stotal(s), 0);
+        const dropQty = drops.reduce((a, s) => a + s.lines.reduce((b, l, i) => b + dropoffRemainingQty(s, i), 0), 0);
+        const dropAmt = drops.reduce((a, s) => a + dropoffRemainingAmount(s), 0);
         cards.push(h('div', { class: 'card', style: 'border-color:var(--org);background:#FFFDF9' },
           h('div', { style: 'display:flex;justify-content:space-between;align-items:center' },
             h('b', { style: 'color:#9A4308' }, 'ထားခဲ့ဗူး/အိုး (လာယူရန်ကျန်)'),
@@ -1302,7 +1358,7 @@
           ...drops.map(s => {
             const who = s.tag ? ('[' + s.tag + ']') : (s.cust || '');
             return h('div', { class: 'li', style: 'padding:6px 0' },
-              h('span', { style: 'font-size:13.5px' }, dkey(s.at) + ' ' + tm(s.at) + (who ? ' · ' + who : ''), h('br'), h('small', {}, s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(stotal(s)))),
+              h('span', { style: 'font-size:13.5px' }, dkey(s.at) + ' ' + tm(s.at) + (who ? ' · ' + who : ''), h('br'), h('small', {}, s.lines.map((l, i) => l.name + '×' + dropoffRemainingQty(s, i) + ' (ကျန်)').filter((v, i) => dropoffRemainingQty(s, i) > 0).join(', ') + ' · ကျန်ငွေ ' + money(dropoffRemainingAmount(s)))),
               h('button', { style: 'padding:5px 10px;font-size:13px;white-space:nowrap', onclick: () => viewSettle(s.id) }, 'လာယူ/ငွေရှင်းပြီ')
             );
           })
@@ -1313,86 +1369,140 @@
           class: 'msg',
           style: 'background:#FFF3E8;color:#9A4308;display:flex;justify-content:space-between;align-items:center;gap:8px'
         },
-          h('span', {}, 'COD (ငွေမရသေး) · ' + dkey(s.at) + ' ' + tm(s.at) + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(stotal(s))),
-          h('button', { style: 'padding:6px 10px;white-space:nowrap', onclick: () => viewSettle(s.id) }, 'ငွေရပြီ')
+          h('span', {}, 'COD (ငွေမရသေး) · ' + dkey(s.at) + ' ' + tm(s.at) + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', ') + ' · ' + money(pendingRemaining(s)) + ' · ' + (pendingCollected(s) > 0 ? 'တစ်စိတ်တစ်ပိုင်း ရပြီး' : 'မရသေး')) ,
+          h('button', { style: 'padding:6px 10px;white-space:nowrap', onclick: () => viewSettle(s.id) }, 'ငွေလက်ခံမည်')
         ));
       });
       return cards;
     }
 
-    function viewSettle(id) {
-      const s = sales.find(x => x.id === id);
-      if (!s || s.voided || !partsOf(s).some(x => x.m === 'pending' || x.m === 'dropoff')) return viewSale();
+
+    function viewDropoffSettle(s) {
       const app = $('#app');
       app.replaceChildren();
-      const msg = h('div'), total = stotal(s);
-      const cl = h('datalist', { id: 'cl' }, customers().map(c => h('option', { value: c.name })));
-      const pay = h('select', {}, ['cash', 'kpay', 'wave', 'aya', 'credit', 'split'].map(k => h('option', { value: k }, k === 'split' ? 'ခွဲရှင်း (၂ မျိုး)' : PAY[k])));
-      const mk = () => h('select', {}, ['cash', 'kpay', 'wave', 'aya', 'credit'].map(k => h('option', { value: k }, PAY[k])));
-      const sA = mk(), sB = mk();
-      sA.value = 'kpay'; sB.value = 'cash';
-      const aA = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: 'ပထမနည်းလမ်း ပေးတဲ့ပမာဏ' });
-      const bI = h('div', { style: 'margin:6px 0;font-weight:700' });
-      const cust = h('input', { list: 'cl', placeholder: 'Customer Name (ကြွေးဆိုရင် လိုအပ်)', autocomplete: 'off', value: s.cust || '', style: 'margin-top:8px' });
-      const split = h('div', { style: 'display:none' }, h('label', {}, 'ပထမနည်းလမ်း + ပမာဏ'), h('div', { class: 'row' }, sA, aA), h('label', {}, 'ကျန်ငွေ ပေးမယ့်နည်းလမ်း'), sB, bI);
-      const sync = () => {
-        const sp = pay.value === 'split', a = parseFloat(aA.value) || 0;
-        split.style.display = sp ? 'block' : 'none';
-        bI.textContent = 'ကျန်ငွေ: ' + money(Math.max(total - a, 0)) + (a > total ? ' (ပမာဏ များနေပါတယ်)' : '');
+      const msg = h('div');
+      const rows = [];
+      const method = h('select', {}, ['cash', 'kpay', 'wave', 'aya'].map(k => h('option', { value: k }, PAY[k])));
+      const split = h('div', { class: 'row', style: 'margin-top:6px' });
+      const lineBox = h('div');
+      let total = 0;
+      (s.lines || []).forEach((l, i) => {
+        const remain = dropoffRemainingQty(s, i);
+        if (remain <= 0 || l.foc) return;
+        const q = h('input', { type: 'number', min: '0', max: String(remain), step: '1', value: '0', inputmode: 'numeric' });
+        const amount = h('b', {}, money(0));
+        q.oninput = () => {
+          const qty = Math.max(0, Math.min(remain, Math.floor(Number(q.value) || 0)));
+          q.value = String(qty);
+          const before = dropoffReturnedQty(s, i);
+          const after = before + qty;
+          const lineTotal = amt(l);
+          const a = Math.round(lineTotal * after / Math.max(1, Number(l.qty) || 1)) -
+            Math.round(lineTotal * before / Math.max(1, Number(l.qty) || 1));
+          amount.textContent = money(a);
+          recalc();
+        };
+        rows.push({ lineIndex: i, input: q, line: l, amount });
+        lineBox.append(h('div', { class: 'li', style: 'align-items:center;gap:8px' },
+          h('div', { style: 'flex:1' }, h('b', {}, l.name), h('small', {}, 'ကျန် ' + remain + ' ' + (l.unit || 'ခု'))),
+          h('div', { style: 'width:90px' }, q),
+          amount
+        ));
+      });
+      const totalBox = h('div', { class: 'tot' }, 'ယနေ့ကောက်ခံမည့်ငွေ: ' + money(0));
+      const recalc = () => {
+        total = rows.reduce((a, r) => {
+          const qty = Math.max(0, Math.min(dropoffRemainingQty(s, r.lineIndex), Math.floor(Number(r.input.value) || 0)));
+          const oldQ = dropoffReturnedQty(s, r.lineIndex), origQ = Number(r.line.qty) || 1;
+          return a + Math.round(amt(r.line) * (oldQ + qty) / origQ) - Math.round(amt(r.line) * oldQ / origQ);
+        }, 0);
+        totalBox.textContent = 'ယနေ့ကောက်ခံမည့်ငွေ: ' + money(total);
       };
-      pay.onchange = sync; aA.oninput = sync;
-      const bt = h('button', {
-        class: 'o',
-        onclick: async () => {
-          const pm = pay.value;
-          let c = cust.value.trim(), nc = false, parts;
-          if (pm === 'split') {
-            const a = parseFloat(aA.value);
-            if (!(total > 0)) return note(msg, 'FOC သက်သက်ဆိုရင် ခွဲရှင်းမရွေးပါနဲ့။');
-            if (!(a > 0 && a < total)) return note(msg, 'ပထမနည်းလမ်း ပမာဏက 0 ထက်ကြီးပြီး စုစုပေါင်းထက် ငယ်ရမယ်။');
-            if (sA.value === sB.value) return note(msg, 'နည်းလမ်း နှစ်ခု မတူရပါ။');
-            parts = [{ m: sA.value, a }, { m: sB.value, a: total - a }];
-          } else parts = [{ m: pm, a: total }];
-          if (parts.some(x => x.m === 'credit') && !c) return note(msg, 'ကြွေးအတွက် Customer Name ထည့်ပါ။');
-          if (c) {
-            const ex = customers().find(x => x.key === ck(c));
-            if (ex) c = ex.name;
-            else {
-              if (!(await uiConfirm('"' + c + '" က ဖောက်သည်စာရင်းမှာ မရှိသေးပါ။ အသစ်အဖြစ် ထည့်မလား?'))) return;
-              nc = true;
-            }
-          }
-          if (!(await uiConfirm(money(total) + ' ကို ' + parts.map(x => PAY[x.m] + ' ' + money(x.a)).join(' + ') + ' နဲ့ ယနေ့ရောင်းချမှုစာရင်းထဲ သွင်းမလား?'))) return;
-          bt.disabled = true;
-          try {
-            const now = Date.now();
-            if (!(await guardMonthLock(now, msg))) { bt.disabled = false; return; }
-            await run(['sales', 'cf'], 'readwrite', t => {
-              t.objectStore('sales').put({
-                ...s, pay: parts.length > 1 ? 'split' : parts[0].m, parts, cust: c || null,
-                paidAt: now, settledTodayAt: now, payLog: [...(s.payLog || []), { at: now, prev: partsOf(s) }]
-              });
-              if (nc) t.objectStore('cf').add({ id: uuid(), at: now, type: 'cust', name: c, phone: '' });
-            });
-            await reload();
-            viewSale();
-          } catch (e) { bt.disabled = false; note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
-        }
-      }, 'ငွေရတာ မှတ်မည် (ယနေ့စာရင်းထဲ ထည့်မည်)');
-
+      const save = h('button', { class: 'o', onclick: async () => {
+        const selected = rows.map(r => {
+          const qty = Math.floor(Number(r.input.value) || 0);
+          const oldQ = dropoffReturnedQty(s, r.lineIndex), origQ = Number(r.line.qty) || 1;
+          const amount = Math.round(amt(r.line) * (oldQ + qty) / origQ) - Math.round(amt(r.line) * oldQ / origQ);
+          return { lineIndex: r.lineIndex, qty, amount };
+        }).filter(x => x.qty > 0);
+        if (!selected.length) return note(msg, 'လာယူသည့် အရေအတွက် ထည့်ပါ။');
+        const sum = selected.reduce((a, x) => a + x.amount, 0);
+        if (!(sum > 0)) return note(msg, 'ငွေပမာဏ မမှန်ပါ။');
+        if (!(await guardMonthLock(Date.now(), msg))) return;
+        if (!(await uiConfirm(selected.reduce((a,x)=>a+x.qty,0) + ' ခု လာယူမှု၊ ' + money(sum) + ' ကို ' + PAY[method.value] + ' ဖြင့် ယနေ့စာရင်းထဲ ထည့်မလား?'))) return;
+        save.disabled = true;
+        try {
+          const now = Date.now();
+          const event = { id: uuid(), at: now, lines: selected, amount: sum, parts: [{ m: method.value, a: sum }] };
+          await run(['sales'], 'readwrite', t => {
+            t.objectStore('sales').put({ ...s, dropoffReturns: [...(s.dropoffReturns || []), event] });
+          });
+          await reload(); viewSale();
+        } catch (e) { save.disabled = false; note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+      }}, 'လာယူမှုနှင့် ငွေသိမ်းမည်');
       app.append(
-        cl,
         h('button', { class: 'n', onclick: () => viewSale() }, '← နောက်သို့'),
         h('div', { class: 'card', style: 'margin-top:8px' },
-          h('b', {}, 'လာယူ/ငွေရပြီ — ယနေ့စာရင်းထဲ သွင်းရန်'),
-          h('div', {}, dkey(s.at) + ' ' + tm(s.at) + (s.tag ? ' · [' + s.tag + ']' : '') + (s.cust ? ' · ' + s.cust : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '')),
-          ...s.lines.map(l => h('div', { class: 'li' }, h('span', {}, l.name + ' × ' + l.qty + ' ' + l.unit), h('b', {}, l.foc ? 'FOC' : money(amt(l))))),
-          h('div', { class: 'tot' }, 'စုစုပေါင်း ' + money(total)),
-          h('small', {}, 'မှတ်ချက်: Gas အိုးထဲက နှုတ်ပြီးသားမို့ ထပ်မနှုတ်တော့ဘဲ ဒီနေ့ အရောင်းနှင့် ငွေစာရင်းထဲ တိုက်ရိုက်ထည့်ပေးပါမယ်။'),
-          h('label', {}, 'ပေးချေမှု'), pay, split, cust, bt
-        ),
-        msg
+          h('b', {}, 'ထားခဲ့ဗူး/အိုး — တစ်စိတ်တစ်ပိုင်း လာယူရန်'),
+          h('div', {}, 'မူရင်းဘောင်ချာ: ' + dkey(s.at) + ' · ' + (s.cust || 'ဖောက်သည်အမည်မရှိ')),
+          lineBox, totalBox, h('label', {}, 'ငွေလက်ခံမည့်နည်းလမ်း'), method, save,
+          h('small', {}, 'မူရင်းဘောင်ချာနှင့် Stock ကို မပြောင်းပါ။ လာယူမှုတစ်ကြိမ်ချင်းစီကို သီးခြားမှတ်တမ်းတင်ပါမည်။')
+        ), msg
       );
+    }
+
+    function viewSettle(id) {
+      const s = sales.find(x => x.id === id);
+      if (s && isDropoffUnpaid(s)) return viewDropoffSettle(s);
+      if (!s || s.voided || !partsOf(s).some(x => x.m === 'pending')) return viewSale();
+      const app = $('#app'); app.replaceChildren();
+      const msg = h('div'), total = stotal(s), already = pendingCollected(s), due = Math.max(0, total - already);
+      const cl = h('datalist', { id: 'cl' }, customers().map(c => h('option', { value: c.name })));
+      const pay = h('select', {}, ['cash','kpay','wave','aya','split'].map(k => h('option', { value:k }, k === 'split' ? 'ခွဲရှင်း (၂ မျိုး)' : PAY[k])));
+      const mk = () => h('select', {}, ['cash','kpay','wave','aya'].map(k => h('option', { value:k }, PAY[k])));
+      const sA = mk(), sB = mk(); sA.value='kpay'; sB.value='cash';
+      const amount = h('input', { type:'number', inputmode:'numeric', min:'1', max:String(due), value:String(Math.round(due)), placeholder:'ယခုလက်ခံမည့်ငွေ' });
+      const aA = h('input', { type:'number', inputmode:'numeric', min:'1', placeholder:'ပထမနည်းလမ်း ပမာဏ' });
+      const bI = h('div', { class:'msg' }, 'ကျန်ငွေ: ' + money(due));
+      const cust = h('input', { list:'cl', placeholder:'Customer Name (မထည့်လည်းရ)', autocomplete:'off', value:s.cust || '' });
+      const split = h('div', { style:'display:none' }, h('label', {}, 'ပထမနည်းလမ်း + ပမာဏ'), h('div',{class:'row'},sA,aA), h('label',{},'ဒုတိယနည်းလမ်း'),sB,bI);
+      const sync = () => {
+        const n = Number(amount.value) || 0, a = Number(aA.value) || 0;
+        split.style.display = pay.value === 'split' ? 'block' : 'none';
+        bI.textContent = 'ဒုတိယနည်းလမ်း: ' + money(Math.max(0,n-a));
+      };
+      [pay,amount,aA,sA,sB].forEach(x => { x.onchange=sync; x.oninput=sync; });
+      const hist = (s.collections || []).map(c => h('div',{class:'li'},
+        h('span',{},dkey(c.at)+' '+tm(c.at)+' · '+(c.parts||[]).map(p=>(PAY[p.m]||p.m)+' '+money(p.a)).join(' + ')),
+        h('b',{},money(c.amount))));
+      const bt = h('button',{class:'o',onclick:async()=>{
+        const n = Number(amount.value), c = cust.value.trim();
+        if (!(n > 0) || n > due + 0.5) return note(msg,'ယခုလက်ခံငွေသည် ကျန်ငွေ '+money(due)+' ထက် မများရပါ။');
+        let parts;
+        if (pay.value === 'split') {
+          const a = Number(aA.value);
+          if (!(a > 0 && a < n) || sA.value === sB.value) return note(msg,'ခွဲရှင်းပမာဏနှင့် နည်းလမ်း ၂ မျိုးကို မှန်ကန်စွာ ရွေးပါ။');
+          parts=[{m:sA.value,a},{m:sB.value,a:n-a}];
+        } else parts=[{m:pay.value,a:n}];
+        if (!(await guardMonthLock(Date.now(),msg))) return;
+        const now=Date.now(), newTotal=already+n, status=newTotal >= total-0.5 ? 'paid':'partial';
+        if (!(await uiConfirm('ဘောင်ချာ '+money(total)+' · ယခင်ရရှိ '+money(already)+' · ယခုလက်ခံ '+money(n)+' · ကျန် '+money(Math.max(0,total-newTotal))+'\n'+parts.map(p=>(PAY[p.m]||p.m)+' '+money(p.a)).join(' + ')+' မှတ်တမ်းတင်မလား?'))) return;
+        bt.disabled=true;
+        try {
+          const event={id:uuid(),at:now,amount:n,parts,cust:c||s.cust||null};
+          await run(['sales'],'readwrite',t=>t.objectStore('sales').put({...s,cust:c||s.cust||null,collections:[...(s.collections||[]),event],payStatus:status,payLog:[...(s.payLog||[]),{at:now,type:'collection',collectionId:event.id,amount:n,parts}] }));
+          await reload(); viewSale();
+        } catch(e){bt.disabled=false;note(msg,'ငွေလက်ခံမှတ်တမ်း မသိမ်းနိုင်ပါ: '+(e&&e.message||e));}
+      }},'ငွေလက်ခံမှု သိမ်းမည်');
+      app.append(cl,h('button',{class:'n',onclick:()=>viewSale()},'← နောက်သို့'),
+        h('div',{class:'card',style:'margin-top:8px'},h('b',{},'Invoice-first · နောက်မှငွေရှင်းရန်'),
+          h('div',{},dkey(s.at)+' '+tm(s.at)+(s.cust?' · '+s.cust:'')),
+          ...s.lines.map(l=>h('div',{class:'li'},h('span',{},l.name+' × '+l.qty+' '+l.unit),h('b',{},l.foc?'FOC':money(amt(l))))),
+          h('div',{class:'tot'},'Invoice စုစုပေါင်း: '+money(total)),
+          h('div',{},'ယခင်ရရှိငွေ: '+money(already)),h('div',{class:'tot'},'ကျန်ငွေ: '+money(due)),
+          h('label',{},'ယခုလက်ခံမည့် ပမာဏ'),amount,h('label',{},'ငွေလက်ခံနည်းလမ်း'),pay,split,cust,bt,
+          h('small',{},'မူရင်း Invoice ကို မပြင်ပါ။ ငွေလက်ခံမှုတိုင်းကို သီးခြား append-only history အဖြစ် သိမ်းပြီး Paid / Partial / Unpaid အခြေအနေကို အလိုအလျောက်တွက်ပါမည်။')),
+        hist.length?h('div',{class:'card'},h('b',{},'ငွေလက်ခံမှုမှတ်တမ်း'),...hist):'',msg);
     }
 
     // =========================================================================
@@ -1516,8 +1626,8 @@
       pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
 
       const prt = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
-      try { prt.checked = localStorage.getItem('prt') === '1'; } catch (e) {}
-      prt.onchange = () => { try { localStorage.setItem('prt', prt.checked ? '1' : '0'); } catch (e) {} };
+      try { prt.checked = localStorage.getItem('aung_dev_prt') === '1'; } catch (e) {}
+      prt.onchange = () => { try { localStorage.setItem('aung_dev_prt', prt.checked ? '1' : '0'); } catch (e) {} };
 
       const dIn = h('input', { type: 'date', max: dkey(Date.now()) });
       const hCb = h('input', { type: 'checkbox', checked: '', style: 'width:auto;margin-right:8px' });
@@ -1658,7 +1768,7 @@
             consumedOwnFills.forEach((fRec, idx) => {
               gos.put({ ...fRec, status: 'delivered', deliveredAt: at, deliveredTo: c || tg || 'Customer', saleId });
               if (c) {
-                cfStore.add({ id: uuid(), at: at + idx + 1, type: 'shell', cust: c, qty: 1, note: fRec.label + ' (ပို့ပေး)' });
+                cfStore.add({ id: uuid(), at: at + idx + 1, type: 'shell', saleId, cust: c, qty: 1, note: fRec.label + ' (ပို့ပေး)' });
               }
             });
             if (isQualifyingWay) {
@@ -1703,7 +1813,7 @@
       const drawToday = () => {
         const s0 = new Date(); s0.setHours(0, 0, 0, 0);
         const t0 = s0.getTime();
-        const ts = sales.filter(s => saleEffAt(s) >= t0 && !isDropoffUnpaid(s)).sort((a, b) => saleEffAt(b) - saleEffAt(a));
+        const ts = sales.filter(s => saleEffAt(s) >= t0 && !isDropoffSale(s)).sort((a, b) => saleEffAt(b) - saleEffAt(a));
         const ok = ts.filter(s => !s.voided);
         const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
         const col = { cash: 0, kpay: 0, wave: 0, aya: 0 };
@@ -1754,11 +1864,21 @@
                     if (!(await guardMonthLock(saleEffAt(s), msg))) return;
                     if (!(await uiConfirm('ဒီရောင်းချမှုကို ပယ်ဖျက်မလား?'))) return;
                     const now = Date.now();
-                    await run(['sales', 'cf'], 'readwrite', t => {
+                    await run(['sales', 'cf', 'gasEv'], 'readwrite', t => {
                       t.objectStore('sales').put({ ...s, voided: true, voidedAt: now });
                       const cfStore = t.objectStore('cf');
-                      cf.filter(x => !x.voided && x.type === 'deliv_way' && x.saleId === s.id).forEach(w => {
-                        cfStore.put({ ...w, voided: true, voidedAt: now });
+                      cf.filter(x => !x.voided && x.saleId === s.id &&
+                        ['deliv_way', 'o2site', 'shell'].includes(x.type)).forEach(linked => {
+                          cfStore.put({ ...linked, voided: true, voidedAt: now });
+                        });
+                      const gasStore = t.objectStore('gasEv');
+                      gasEv.filter(x => !x.voided && x.saleId === s.id).forEach(linked => {
+                        if (linked.type === 'own_gas_fill') {
+                          const restored = { ...linked, status: 'full' };
+                          delete restored.voided; delete restored.voidedAt;
+                          delete restored.deliveredAt; delete restored.deliveredTo; delete restored.saleId; delete restored.deliveryId;
+                          gasStore.put(restored);
+                        } else gasStore.put({ ...linked, voided: true, voidedAt: now });
                       });
                     });
                     await reload();
@@ -1801,13 +1921,17 @@
     // =========================================================================
     // 3. TAB 4: ဖောက်သည်
     // =========================================================================
-    const ck = n => String(n || '').trim().toLowerCase();
+    const ck = n => String(n || '').trim().replace(/\s+/g, ' ').toLowerCase();
     function customers() {
-      const m = {}, get = n => { const k = ck(n); return m[k] = m[k] || { key: k, name: String(n).trim(), phone: '', cr: 0, pd: 0 }; };
+      const m = {}, get = n => {
+        const raw = String(n || '').trim().replace(/\s+/g, ' ');
+        const k = ck(raw) || '__unknown__';
+        return m[k] = m[k] || { key: k, name: raw || 'အမည်မသိ', phone: '', cr: 0, pd: 0 };
+      };
       cf.filter(e => e.type === 'cust' && !e.voided).sort((a, b) => a.at - b.at).forEach(e => { const c = get(e.name); if (e.phone !== undefined) c.phone = e.phone; });
-      [...sales].sort((a, b) => a.at - b.at).forEach(x => { if (x.cust) { const c = get(x.cust); if (!x.voided) c.cr += creditOf(x); } });
-      cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => { get(e.cust).cr += e.amt; });
-      pays.forEach(x => { get(x.cust).pd += x.amount; });
+      [...sales].sort((a, b) => a.at - b.at).forEach(x => { if (!x.voided && creditOf(x) > 0) get(x.cust).cr += creditOf(x); });
+      cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => { get(e.cust).cr += Number(e.amt) || 0; });
+      pays.filter(x => !x.voided).forEach(x => { get(x.cust).pd += Number(x.amount) || 0; });
       return Object.values(m).map(c => ({ ...c, bal: c.cr - c.pd }));
     }
     const sd_ = t => new Date(t).toLocaleDateString('en-GB') + ' ' + new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -2147,7 +2271,21 @@
                 if (!(await requireAdmin('ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
                 if (!(await guardMonthLock(saleEffAt(x), msg))) return;
                 if (!(await uiConfirm('ဒီအရောင်းဘောင်ချာကို ပယ်ဖျက် (Void) လုပ်မလား? (ကြွေးစာရင်းထဲမှ အလိုအလျောက် ပြန်နှုတ်သွားပါမည်)'))) return;
-                await put('sales', { ...x, voided: true, voidedAt: Date.now() });
+                const now = Date.now();
+                await run(['sales', 'cf', 'gasEv'], 'readwrite', t => {
+                  t.objectStore('sales').put({ ...x, voided: true, voidedAt: now });
+                  cf.filter(e => !e.voided && e.saleId === x.id && ['deliv_way', 'o2site', 'shell'].includes(e.type))
+                    .forEach(e => t.objectStore('cf').put({ ...e, voided: true, voidedAt: now }));
+                  gasEv.filter(e => !e.voided && e.saleId === x.id)
+                    .forEach(e => {
+                      if (e.type === 'own_gas_fill') {
+                        const restored = { ...e, status: 'full' };
+                        delete restored.voided; delete restored.voidedAt;
+                        delete restored.deliveredAt; delete restored.deliveredTo; delete restored.saleId; delete restored.deliveryId;
+                        t.objectStore('gasEv').put(restored);
+                      } else t.objectStore('gasEv').put({ ...e, voided: true, voidedAt: now });
+                    });
+                });
                 await reload();
                 viewCustDetail(key);
               }
@@ -2564,15 +2702,15 @@
 
             dispatchBtn.disabled = true;
             const linkedSaleId = totalBill > 0 ? uuid() : null;
+            const deliveryId = uuid();
             await run(['gasEv', 'sales', 'cf'], 'readwrite', t => {
-              const gos = t.objectStore('gasEv');
               const cfStore = t.objectStore('cf');
-              gos.put({ ...fillRec, status: 'delivered', deliveredAt: effAt, deliveredTo: canonDest, saleId: linkedSaleId });
+              claimOwnGasFillInTx(t, fillRec.id, { status: 'delivered', deliveredAt: effAt, deliveredTo: canonDest, saleId: linkedSaleId, deliveryId });
               if (!exCust) cfStore.add({ id: uuid(), at: effAt, type: 'cust', name: canonDest, phone: '' });
-              cfStore.add({ id: uuid(), at: effAt + 1, type: 'shell', cust: canonDest, qty: 1, note: fillRec.label + (ntIn.value.trim() ? ' · ' + ntIn.value.trim() : '') });
+              cfStore.add({ id: uuid(), at: effAt + 1, type: 'shell', saleId: linkedSaleId, deliveryId, cust: canonDest, qty: 1, note: fillRec.label + (ntIn.value.trim() ? ' · ' + ntIn.value.trim() : '') });
               if (isSiteCb.checked) {
                 cfStore.add({
-                  id: uuid(), at: effAt + 2, type: 'o2site', site: canonDest,
+                  id: deliveryId, at: effAt + 2, type: 'o2site', site: canonDest, deliveryId,
                   del40Fac: 0, del47Fac: 0, del40Own: 0, delGas: 1, delGasViss: fillRec.viss,
                   emp40Fac: 0, emp47Fac: 0, emp40Own: 0, empGas: 0,
                   o2Price: 0, gasPrice: rRaw, totalBill, pay: totalBill > 0 ? pm : 'none',
@@ -2581,7 +2719,7 @@
               }
               if (linkedSaleId) {
                 t.objectStore('sales').add({
-                  id: linkedSaleId, at: effAt, hist: isPast(dtIn.value), pay: pm,
+                  id: linkedSaleId, deliveryId, at: effAt, hist: isPast(dtIn.value), pay: pm,
                   parts: [{ m: pm, a: totalBill }],
                   cust: canonDest, tag: fillRec.label,
                   lines: [{
@@ -2640,7 +2778,7 @@
                 const targetAt = existingCan ? (existingCan.at + 5) : now;
                 await run('gasEv', 'readwrite', t => {
                   const os = t.objectStore('gasEv');
-                  os.put({ ...f, status: 'used_can', usedAt: now });
+                  claimOwnGasFillInTx(t, f.id, { status: 'used_can', usedAt: now });
                   os.add({
                     id: uuid(), at: targetAt, type: 'cyl', role: 'can',
                     agent: f.label, cap: f.viss, fromMain: true, isOwnCanTransfer: true,
@@ -2757,7 +2895,7 @@
         }
         const rm = rem(c);
         const cansOut = Math.round((c.cap + (c.adj || 0) - rm) * cfg.cans);
-        const dropoffCans = sales.filter(isDropoffUnpaid).reduce((a, s) => a + s.lines.filter(l => l.gasRole === 'can').reduce((b, l) => b + l.qty, 0), 0);
+        const dropoffCans = sales.filter(isDropoffUnpaid).reduce((a, s) => a + s.lines.reduce((b, l, i) => b + (l.gasRole === 'can' ? dropoffRemainingQty(s, i) : 0), 0), 0);
         const paidCans = cansOut - dropoffCans;
 
         const weighB = h('button', {
@@ -3016,7 +3154,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s30 (Receipt: ငွေမရှင်းရသေး · payment receipt · statement)';
+    const APP_VER = 'v24-stage1-dev (DB + storage + sync + SW isolation)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3036,54 +3174,164 @@
     }
 
     const checkBk = d => {
-      if (!d || d.app !== 'aung-gas-pos' || !d.data || typeof d.data !== 'object') return 'ဒါ AUNG POS backup ဖိုင် မဟုတ်ပါ။';
-      if (!(d.schema <= 4)) return 'ဒီ backup က app ဗားရှင်းအသစ်ကနေ ထုတ်ထားတာ။ app ကို အရင် update လုပ်ပါ။';
+      if (!d || d.app !== 'aung-gas-pos' || !d.data || typeof d.data !== 'object' || Array.isArray(d.data)) return 'ဒါ AUNG POS backup ဖိုင် မဟုတ်ပါ။';
+      if (!Number.isInteger(d.schema) || d.schema !== 4) return 'Backup Schema မကိုက်ညီပါ။ Schema 4 backup ကိုသာ Restore လုပ်နိုင်ပါသည်။';
       for (const n of STORES) {
         const a = d.data[n];
-        if (a === undefined) continue;
-        if (!Array.isArray(a)) return n + ' အပိုင်း ပျက်နေပါတယ်။';
+        if (!Array.isArray(a)) return n + ' အပိုင်း မပါရှိပါ သို့မဟုတ် ပျက်နေပါတယ်။';
+        const seen = new Set();
         for (const r of a) {
-          if (!r || typeof r !== 'object' || typeof (n === 'meta' ? r.k : r.id) !== 'string') return n + ' ထဲမှာ ပျက်တဲ့ မှတ်တမ်း ပါနေပါတယ်။';
-          if (n === 'sales' && (typeof r.at !== 'number' || !Array.isArray(r.lines) || !r.lines.every(l => l && Number.isFinite(l.qty) && Number.isFinite(l.price)))) return 'ရောင်းချမှု မှတ်တမ်းထဲ ပျက်တာ ပါနေပါတယ်။';
+          const key = n === 'meta' ? r && r.k : r && r.id;
+          if (!r || typeof r !== 'object' || Array.isArray(r) || typeof key !== 'string' || !key.trim()) return n + ' ထဲမှာ ID မမှန်တဲ့ မှတ်တမ်း ပါနေပါတယ်။';
+          if (seen.has(key)) return n + ' ထဲမှာ ID ထပ်နေပါတယ်: ' + key;
+          seen.add(key);
+          if (n === 'sales' && (typeof r.at !== 'number' || !Number.isFinite(r.at) || !Array.isArray(r.lines) || !r.lines.every(l => l && typeof l === 'object' && Number.isFinite(l.qty) && Number.isFinite(l.price)))) return 'ရောင်းချမှု မှတ်တမ်းထဲ ပျက်တာ ပါနေပါတယ်။';
           if (n === 'pays' && !Number.isFinite(r.amount)) return 'ကြွေးပြန်ပေး မှတ်တမ်းထဲ ပျက်တာ ပါနေပါတယ်။';
           if (n === 'stk' && !['ocyl', 'o2_fac', 'o2_own', 'o2_fac_ob', 'o2_own_ob', 'o2_stock_set'].includes(r.type) && !Number.isFinite(r.qty)) return 'လက်ကျန် မှတ်တမ်းထဲ ပျက်တာ ပါနေပါတယ်။';
+          if (n === 'gasEv' && r.at !== undefined && !Number.isFinite(r.at)) return 'Gas မှတ်တမ်းရက်စွဲ မမှန်ပါ။';
+          if (n === 'cf' && r.amt !== undefined && !Number.isFinite(r.amt)) return 'ငွေစာရင်းပမာဏ မမှန်ပါ။';
         }
       }
       return null;
     };
 
+    // Stable JSON comparison: object property order is irrelevant; array order remains significant.
+    // Backup records are JSON data, so this canonical form is deterministic for supported values.
+    const stableJson = v => {
+      if (v === null || typeof v !== 'object') return JSON.stringify(v);
+      if (Array.isArray(v)) return '[' + v.map(stableJson).join(',') + ']';
+      return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}';
+    };
+    const sameRecord = (a, b) => stableJson(a) === stableJson(b);
+    const sameConflict = (a, b) => !!a && !!b && a.store === b.store && String(a.key) === String(b.key) &&
+      sameRecord(a.existing, b.existing) && sameRecord(a.incoming, b.incoming);
+    const appendUniqueConflicts = (priorRows, newRows) => {
+      const out = Array.isArray(priorRows) ? priorRows.slice() : [];
+      for (const row of newRows) if (!out.some(old => sameConflict(old, row))) out.push(row);
+      return out;
+    };
+
+    // Prepare the same legacy unit normalization used by fixUnits(), but as a
+    // pure transformation so Restore can apply it inside its own transaction.
+    const normalizedRestoreRows = (productsIn, salesIn) => {
+      const products = productsIn.map(p => ({ ...p }));
+      const salesRows = salesIn.map(x => ({ ...x, lines: (x.lines || []).map(l => ({ ...l })) }));
+      const byId = {};
+      products.forEach(p => { byId[p.id] = p; });
+      const uf = p => (p.cat === 'အောက်ဆီဂျင်' || /kg/i.test(p.name)) ? 'အိုး' : 'ဗူး';
+      const changedProducts = products.map(p => {
+        if (p.unit !== 'ဘူး' && p.cat !== 'LPG ဘူး') return null;
+        return { ...p, unit: p.unit === 'ဘူး' ? uf(p) : p.unit, cat: p.cat === 'LPG ဘူး' ? 'LPG အိုး/ဗူး' : p.cat };
+      }).filter(Boolean);
+      const changedSales = salesRows.filter(x => x.lines.some(l => l.unit === 'ဘူး')).map(x => ({
+        ...x,
+        lines: x.lines.map(l => l.unit === 'ဘူး'
+          ? { ...l, unit: l.gasRole === 'can' ? 'ဗူး' : (byId[l.pid] ? uf(byId[l.pid]) : 'ဗူး') }
+          : l)
+      }));
+      return { changedProducts, changedSales };
+    };
+
+    // Merge-only restore. Never clear live stores. Conflicts and unit normalization
+    // are committed together with imported rows; a failed request aborts the transaction.
     const importAll = (d, fresh) => new Promise((ok, no) => {
-      if (useMemDb || !db) {
-        const st = { added: 0, same: 0, diff: 0 };
-        if (fresh) memStore.products.clear();
-        STORES.forEach(n => {
-          (d.data[n] || []).forEach(r => {
-            if (n === 'meta' && LOCAL_ONLY_META.has(r.k)) return;
-            const k = n === 'meta' ? r.k : r.id;
-            const ex = memStore[n].get(k);
-            if (ex === undefined) { memStore[n].set(k, r); st.added++; }
-            else if (JSON.stringify(ex) === JSON.stringify(r)) st.same++;
-            else st.diff++;
-          });
-        });
-        return ok(st);
-      }
-      const t = db.transaction(STORES, 'readwrite'), st = { added: 0, same: 0, diff: 0 };
-      if (fresh) t.objectStore('products').clear();
-      STORES.forEach(n => {
-        const os = t.objectStore(n);
-        (d.data[n] || []).forEach(r => {
-          if (n === 'meta' && LOCAL_ONLY_META.has(r.k)) return;
-          const g = os.get(n === 'meta' ? r.k : r.id);
-          g.onsuccess = () => {
-            if (g.result === undefined) { os.add(r); st.added++; }
-            else if (JSON.stringify(g.result) === JSON.stringify(r)) st.same++;
-            else st.diff++;
-          };
-        });
+      if (fresh) return no(new Error('Fresh Restore ကို လုံခြုံရေးအတွက် ပိတ်ထားပါသည်။ Merge Restore သာ အသုံးပြုပါ။'));
+      const st = { added: 0, same: 0, diff: 0, conflicts: 0 };
+      const conflictRows = [];
+      const conflictKey = 'restore_conflicts';
+      const makeConflict = (n, key, existing, incoming) => ({
+        store: n, key, detectedAt: Date.now(), backupExportedAt: d.exportedAt || null,
+        existing: JSON.parse(JSON.stringify(existing)), incoming: JSON.parse(JSON.stringify(incoming))
       });
-      t.oncomplete = () => ok(st);
-      t.onabort = () => no(t.error);
+      if (useMemDb || !db) {
+        const names = [...STORES];
+        const snapshots = Object.fromEntries(names.map(n => [n, new Map(Array.from(memStore[n].entries()).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]))]));
+        try {
+          for (const n of STORES) {
+            for (const r of d.data[n]) {
+              if (n === 'meta' && (LOCAL_ONLY_META.has(r.k) || r.k === conflictKey)) continue;
+              const k = n === 'meta' ? r.k : r.id;
+              const ex = memStore[n].get(k);
+              if (ex === undefined) { memStore[n].set(k, JSON.parse(JSON.stringify(r))); st.added++; }
+              else if (sameRecord(ex, r)) st.same++;
+              else { st.diff++; st.conflicts++; conflictRows.push(makeConflict(n, k, ex, r)); }
+            }
+          }
+          if (conflictRows.length) {
+            const prior = memStore.meta.get(conflictKey);
+            const rows = prior && Array.isArray(prior.v) ? prior.v : [];
+            memStore.meta.set(conflictKey, { k: conflictKey, v: appendUniqueConflicts(rows, conflictRows) });
+          }
+          const norm = normalizedRestoreRows(Array.from(memStore.products.values()), Array.from(memStore.sales.values()));
+          norm.changedProducts.forEach(r => memStore.products.set(r.id, JSON.parse(JSON.stringify(r))));
+          norm.changedSales.forEach(r => memStore.sales.set(r.id, JSON.parse(JSON.stringify(r))));
+          scheduleAutoSync();
+          return ok(st);
+        } catch (err) {
+          snapshots && Object.entries(snapshots).forEach(([n, snap]) => { memStore[n] = snap; });
+          return no(err);
+        }
+      }
+      let tx;
+      try { tx = db.transaction(STORES, 'readwrite'); }
+      catch (err) { return no(err); }
+      let pending = 0, finishing = false;
+      const fail = () => { try { tx.abort(); } catch (_) {} };
+      const normalizeWithinTx = () => {
+        const pReq = tx.objectStore('products').getAll();
+        pReq.onerror = fail;
+        pReq.onsuccess = () => {
+          const sReq = tx.objectStore('sales').getAll();
+          sReq.onerror = fail;
+          sReq.onsuccess = () => {
+            try {
+              const norm = normalizedRestoreRows(pReq.result || [], sReq.result || []);
+              const ps = tx.objectStore('products'), ss = tx.objectStore('sales');
+              norm.changedProducts.forEach(r => ps.put(r));
+              norm.changedSales.forEach(r => ss.put(r));
+            } catch (_) { fail(); }
+          };
+        };
+      };
+      const finishRestore = () => {
+        if (pending !== 0 || finishing) return;
+        finishing = true;
+        if (!conflictRows.length) return normalizeWithinTx();
+        const meta = tx.objectStore('meta');
+        const req = meta.get(conflictKey);
+        req.onsuccess = () => {
+          try {
+            const prior = req.result;
+            const rows = prior && Array.isArray(prior.v) ? prior.v : [];
+            meta.put({ k: conflictKey, v: appendUniqueConflicts(rows, conflictRows) });
+            normalizeWithinTx();
+          } catch (_) { fail(); }
+        };
+        req.onerror = fail;
+      };
+      for (const n of STORES) {
+        const os = tx.objectStore(n);
+        for (const r of d.data[n]) {
+          if (n === 'meta' && (LOCAL_ONLY_META.has(r.k) || r.k === conflictKey)) continue;
+          pending++;
+          const key = n === 'meta' ? r.k : r.id;
+          const req = os.get(key);
+          req.onsuccess = () => {
+            try {
+              if (req.result === undefined) { os.add(r); st.added++; }
+              else if (sameRecord(req.result, r)) st.same++;
+              else { st.diff++; st.conflicts++; conflictRows.push(makeConflict(n, key, req.result, r)); }
+              pending--;
+              finishRestore();
+            } catch (err) { fail(); }
+          };
+          req.onerror = fail;
+        }
+      }
+      if (!pending) finishRestore();
+      tx.oncomplete = () => { if (conflictRows.length) st.conflicts = conflictRows.length; ok(st); };
+      tx.onabort = () => no(tx.error || new Error('Restore transaction aborted'));
+      tx.onerror = () => no(tx.error || new Error('Restore transaction failed'));
     });
 
     async function runAutoDailySnapshot() {
@@ -3174,8 +3422,8 @@
           syncUrl = v;
           syncSecret = kVal;
           try {
-            localStorage.setItem('aung_sync_url', v);
-            localStorage.setItem('aung_sync_secret', kVal);
+            localStorage.setItem('aung_dev_sync_url', v);
+            localStorage.setItem('aung_dev_sync_secret', kVal);
           } catch (e) {}
           await run('meta', 'readwrite', t => {
             t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3197,8 +3445,8 @@
               syncUrl = v;
               syncSecret = kVal;
               try {
-                localStorage.setItem('aung_sync_url', v);
-                localStorage.setItem('aung_sync_secret', kVal);
+                localStorage.setItem('aung_dev_sync_url', v);
+                localStorage.setItem('aung_dev_sync_secret', kVal);
               } catch (e) {}
               await run('meta', 'readwrite', t => {
                 t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3229,8 +3477,8 @@
             syncUrl = v;
             syncSecret = kVal;
             try {
-              localStorage.setItem('aung_sync_url', v);
-              localStorage.setItem('aung_sync_secret', kVal);
+              localStorage.setItem('aung_dev_sync_url', v);
+              localStorage.setItem('aung_dev_sync_secret', kVal);
             } catch (e) {}
             await run('meta', 'readwrite', t => {
               t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3292,18 +3540,17 @@
         catch (e) { fi.value = ''; return note(msg, 'ဖိုင်ကို ဖတ်မရပါ (JSON မဟုတ်ဘူး/ပျက်နေတယ်)။'); }
         const er = checkBk(d);
         if (er) { fi.value = ''; return note(msg, er); }
-        const c = n => (d.data[n] || []).length, fresh = !sales.length && !stk.length && !pays.length && !gasEv.length;
+        const c = n => (d.data[n] || []).length;
         const q = 'Backup (' + (d.exportedAt ? st(d.exportedAt) : '') + '): ရောင်းချမှု ' + c('sales') + '၊ ပစ္စည်း ' + c('products') + '၊ လက်ကျန်မှတ်တမ်း ' + c('stk') + '၊ ကြွေးပြန်ပေး ' + c('pays') + '၊ Gas မှတ်တမ်း ' + c('gasEv') + '။\n\nဆက်လုပ်မလား?';
         if (!(await uiConfirm(q))) { fi.value = ''; return; }
         try {
           const pre = await dumpAll();
           await put('meta', { k: 'preRestoreSnap', v: { at: Date.now(), data: pre } });
-          const r = await importAll(d, fresh);
-          await fixUnits();
+          const r = await importAll(d, false);
           await reload();
           fi.value = '';
           viewData();
-          note($('#bmsg'), 'Restore ပြီးပါပြီ။ ထပ်ထည့်တာ ' + r.added + '၊ ရှိပြီးသားမို့ ကျော်တာ ' + r.same + '၊ မတူလို့ လက်ရှိကို ထားခဲ့တာ ' + r.diff + '။', 1);
+          note($('#bmsg'), 'Restore ပြီးပါပြီ။ ထပ်ထည့်တာ ' + r.added + '၊ ရှိပြီးသားမို့ ကျော်တာ ' + r.same + '၊ မတူတဲ့ မှတ်တမ်း ' + r.conflicts + ' ခုကို Conflict အဖြစ် သိမ်းထားပါတယ်။', 1);
         } catch (e) { fi.value = ''; note(msg, 'Restore မအောင်မြင်ပါ: ' + (e && e.message || e)); }
       };
 
@@ -3323,9 +3570,24 @@
       };
       const csvDebts = () => {
         const m = {};
-        sales.filter(x => !x.voided && creditOf(x) > 0 && x.cust).forEach(x => { const k = x.cust.toLowerCase(); (m[k] = m[k] || { n: x.cust, c: 0, p: 0 }).c += creditOf(x); });
-        pays.forEach(x => { const k = x.cust.toLowerCase(); (m[k] = m[k] || { n: x.cust, c: 0, p: 0 }).p += x.amount; });
-        cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => { const k = e.cust.toLowerCase(); (m[k] = m[k] || { n: e.cust, c: 0, p: 0 }).c += e.amt; });
+        const ensure = raw => {
+          const name = String(raw || '').trim().replace(/\s+/g, ' ');
+          const key = ck(name) || '__unknown__';
+          if (!m[key]) m[key] = { n: name || 'အမည်မသိ', c: 0, p: 0 };
+          return m[key];
+        };
+        sales.filter(x => !x.voided && creditOf(x) > 0).forEach(x => {
+          const row = ensure(x.cust);
+          row.c += Number(creditOf(x)) || 0;
+        });
+        pays.filter(x => !x.voided).forEach(x => {
+          const row = ensure(x.cust);
+          row.p += Number(x.amount) || 0;
+        });
+        cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => {
+          const row = ensure(e.cust);
+          row.c += Number(e.amt) || 0;
+        });
         dlCsv('debts', [['Customer Name', 'ကြွေးယူ', 'ပြန်ပေး', 'ကျန်']].concat(Object.values(m).map(c => [c.n, c.c, c.p, c.c - c.p])));
       };
       const csvExp = () => {
@@ -3400,12 +3662,17 @@
               if (!(await uiConfirm('App ဗားရှင်းအသစ်ကို ယူမယ် (ဒေတာ မပျက်ပါဘူး)။ ဆက်လုပ်မလား?'))) return;
               try {
                 if ('serviceWorker' in navigator) {
+                  const ownSwUrl = new URL('./sw.js', location.href).href;
                   const rs = await navigator.serviceWorker.getRegistrations();
-                  await Promise.all(rs.map(r => r.unregister()));
+                  const own = rs.filter(r =>
+                    [r.active, r.waiting, r.installing].some(w => w && w.scriptURL === ownSwUrl)
+                  );
+                  await Promise.all(own.map(r => r.unregister()));
                 }
                 if ('caches' in window) {
+                  const DEV_CACHE_PREFIX = 'aung-gas-pos-dev-';
                   const ks = await caches.keys();
-                  await Promise.all(ks.filter(k => k.startsWith('aung')).map(k => caches.delete(k)));
+                  await Promise.all(ks.filter(k => k.startsWith(DEV_CACHE_PREFIX)).map(k => caches.delete(k)));
                 }
                 location.reload();
               } catch (e) { note(msg, 'မအောင်မြင်ပါ: ' + (e && e.message || e)); }
@@ -3439,10 +3706,13 @@
     function flows(m, a, b) {
       let i = 0, o = 0, lin = 0, lout = 0, trin = 0, trout = 0, gref = 0, depIn = 0, depOut = 0, rentIn = 0;
       sales.forEach(s => {
-        if (s.voided || isDropoffUnpaid(s)) return;
+        if (s.voided || isDropoffSale(s)) return;
         const t = partTime(s);
         if (t >= a && t <= b) partsOf(s).forEach(x => { if (x.m === m) i += x.a; });
       });
+      sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
+        if (r.at >= a && r.at <= b) (r.parts || []).forEach(x => { if (x.m === m) i += Number(x.a) || 0; });
+      }));
       pays.forEach(x => { if (x.method === m && x.at >= a && x.at <= b) i += x.amount; });
       exps().forEach(e => { if (e.m === m && e.at >= a && e.at <= b) o += e.amt; });
       cf.filter(e => e.type === 'cyl_comp' && !e.voided && e.kind === 'pay').forEach(e => { if (e.m === m && e.at >= a && e.at <= b) i += e.amt; });
@@ -3488,10 +3758,10 @@
     }
 
     function debtTotal() {
-      const m = {};
-      sales.filter(x => !x.voided && creditOf(x) > 0 && x.cust).forEach(x => { const k = x.cust.toLowerCase(); m[k] = (m[k] || 0) + creditOf(x); });
-      pays.forEach(x => { const k = x.cust.toLowerCase(); m[k] = (m[k] || 0) - x.amount; });
-      cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => { const k = e.cust.toLowerCase(); m[k] = (m[k] || 0) + e.amt; });
+      const m = {}, keyOf = n => ck(n) || '__unknown__';
+      sales.filter(x => !x.voided && creditOf(x) > 0).forEach(x => { const k = keyOf(x.cust); m[k] = (m[k] || 0) + creditOf(x); });
+      pays.filter(x => !x.voided).forEach(x => { const k = keyOf(x.cust); m[k] = (m[k] || 0) - (Number(x.amount) || 0); });
+      cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => { const k = keyOf(e.cust); m[k] = (m[k] || 0) + (Number(e.amt) || 0); });
       return Object.values(m).filter(v => v > 0.5).reduce((a, b) => a + b, 0);
     }
 
@@ -3502,8 +3772,11 @@
         const recvs = gasEv.filter(e => (e.type === 'recv' || e.type === 'eswap') && !e.ground && e.agent === ag && e.cost > 0).sort((a, b) => b.at - a.at);
         if (recvs.length) {
           const latest = recvs[0];
-          const nom = AGENTS[ag].viss;
-          supRates[ag] = { perViss: latest.cost / nom, date: dkey(latest.at), confirmed: true };
+          const qty = Number(latest.qty) || 0;
+          const actualViss = Number(latest.actualViss) > 0 ? Number(latest.actualViss) : qty * AGENTS[ag].viss;
+          const totalCost = Number(latest.totalCost) > 0 ? Number(latest.totalCost) : qty * (Number(latest.cost) || 0);
+          const perViss = actualViss > 0 ? totalCost / actualViss : 0;
+          supRates[ag] = { perViss, date: dkey(latest.at), confirmed: perViss > 0, actualViss, totalCost };
         } else {
           supRates[ag] = { perViss: 3000, date: null, confirmed: false };
         }
@@ -3514,7 +3787,7 @@
       const fallbackAg = (activeVissCyl && activeVissCyl.agent) || 'TT Gas';
 
       sales.forEach(s => {
-        if (s.voided || isDropoffUnpaid(s)) return;
+        if (s.voided || isDropoffSale(s)) return;
         const revT = saleEffAt(s);
         if (!inPeriod(revT)) return;
         netRev += stotal(s);
@@ -3536,9 +3809,12 @@
               gasCogs += l.gasViss * sr.perViss;
             }
           } else if (/o2|oxygen|အောက်ဆီဂျင်/i.test(String(l.name || ''))) {
-            const nm = String(l.name || '').toLowerCase();
+            const nm = String(l.name || '').trim().toLowerCase();
+            const isLegacy40Own = /40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own');
+            const isOver40Own = nm.includes('over 40') || nm.includes('over_40l_own');
             if (nm.includes('47l')) o2Cogs += l.qty * ((cfg.o2Rates && cfg.o2Rates['47L']) || 23500);
-            else if (nm.includes('over 40') || nm.includes('အပိုင်')) {
+            else if (isLegacy40Own) o2Cogs += l.qty * ((cfg.o2Rates && cfg.o2Rates['40L_own']) || 19500);
+            else if (isOver40Own) {
               const cap = Number(cfg.motherCap) || 55;
               o2Cogs += l.qty * (((cfg.o2Rates && cfg.o2Rates['over40']) || 25000) * (Number(l.liters) || cap) / cap);
             } else o2Cogs += l.qty * ((cfg.o2Rates && cfg.o2Rates['40L']) || 19500);
@@ -3550,19 +3826,52 @@
         });
       });
 
+      // Dropoff revenue and COGS are recognized per actual pickup event.
+      sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
+        if (!inPeriod(r.at)) return;
+        netRev += Number(r.amount) || 0;
+        (r.lines || []).forEach(x => {
+          const l = s.lines && s.lines[x.lineIndex];
+          const qty = Number(x.qty) || 0, originalQty = Number(l && l.qty) || 0;
+          if (!l || !qty || !originalQty) return;
+          const ratio = qty / originalQty;
+          if (l.gasViss > 0) {
+            if (l.alloc && l.alloc.length) l.alloc.forEach(al => {
+              if (al.buyBackRate > 0) gasCogs += Number(al.viss) * ratio * Number(al.buyBackRate);
+              else {
+                const ag = al.agent || fallbackAg, sr = supRates[ag] || supRates['TT Gas'];
+                if (!sr.confirmed) unidGasWarn = true;
+                gasCogs += Number(al.viss) * ratio * sr.perViss;
+              }
+            });
+            else {
+              const sr = supRates[fallbackAg] || supRates['TT Gas'];
+              if (!sr.confirmed) unidGasWarn = true;
+              gasCogs += Number(l.gasViss) * ratio * sr.perViss;
+            }
+          } else if (/o2|oxygen|အောက်ဆီဂျင်/i.test(String(l.name || ''))) {
+            const nm = String(l.name || '').trim().toLowerCase();
+            if (nm.includes('47l')) o2Cogs += qty * ((cfg.o2Rates && cfg.o2Rates['47L']) || 23500);
+            else if (/40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own')) o2Cogs += qty * ((cfg.o2Rates && cfg.o2Rates['40L_own']) || 19500);
+            else if (nm.includes('over 40') || nm.includes('over_40l_own')) {
+              const cap = Number(cfg.motherCap) || 55;
+              o2Cogs += qty * (((cfg.o2Rates && cfg.o2Rates['over40']) || 25000) * (Number(l.liters) || cap) / cap);
+            } else o2Cogs += qty * ((cfg.o2Rates && cfg.o2Rates['40L']) || 19500);
+          } else {
+            const prod = products.find(p => p.id === l.pid);
+            const unitCost = l.buyPriceAtSale !== undefined ? Number(l.buyPriceAtSale) : (prod && Number(prod.buyPrice) || 0);
+            prodCogs += qty * unitCost;
+          }
+        });
+      }));
+
       cf.filter(e => e.type === 'o2_rent' && !e.voided && e.returned && (e.rentFee || 0) > 0).forEach(e => {
         if (inPeriod(e.returnedAt)) netRev += Number(e.rentFee) || 0;
       });
 
-      let weightVarExp = 0;
-      gasEv.forEach(e => {
-        if ((e.type === 'recv' || e.type === 'eswap') && !e.ground && inPeriod(e.at) && e.cost > 0 && e.actualViss > 0) {
-          const nom = (AGENTS[e.agent] || AGENTS['TT Gas']).viss;
-          const expV = e.qty * nom;
-          const shortV = Math.max(0, expV - e.actualViss);
-          if (shortV > 0) weightVarExp += ((e.qty * e.cost) / expV) * shortV;
-        }
-      });
+      // Actual-viss costing already allocates the full receipt cost over the
+      // physically received viss. Do not book a second shortage expense.
+      const weightVarExp = 0;
 
       let opExp = 0;
       exps().forEach(e => {
@@ -3596,7 +3905,7 @@
       let saleCount = 0, total = 0;
       const items = {};
       sales.forEach(s => {
-        if (s.voided || isDropoffUnpaid(s) || !inM(saleEffAt(s))) return;
+        if (s.voided || isDropoffSale(s) || !inM(saleEffAt(s))) return;
         saleCount++;
         total += stotal(s);
         partsOf(s).forEach(x => { if (x.m in by) by[x.m] += x.a; });
@@ -3606,6 +3915,18 @@
           o.val += amt(l);
         });
       });
+      sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
+        if (!inM(r.at)) return;
+        saleCount++;
+        total += Number(r.amount) || 0;
+        (r.parts || []).forEach(x => { if (x.m in by) by[x.m] += Number(x.a) || 0; });
+        (r.lines || []).forEach(x => {
+          const l = s.lines && s.lines[x.lineIndex];
+          if (!l) return;
+          const o = items[l.name] = items[l.name] || { name: l.name, qty: 0, val: 0, unit: l.unit || '' };
+          o.qty += Number(x.qty) || 0; o.val += Number(x.amount) || 0;
+        });
+      }));
       const topItems = Object.values(items).sort((a, b) => (b.val - a.val) || (b.qty - a.qty));
       const debtIn = { cash: 0, kpay: 0, wave: 0, aya: 0 };
       pays.forEach(x => { if (inM(x.at) && (x.method in debtIn)) debtIn[x.method] += Number(x.amount) || 0; });
@@ -3619,7 +3940,7 @@
       });
       gasEv.forEach(e => {
         if ((e.type === 'recv' || e.type === 'eswap') && !e.ground && inM(e.at) && e.cost > 0) {
-          const v = (Number(e.qty) || 0) * e.cost;
+          const v = Number(e.totalCost) > 0 ? Number(e.totalCost) : (Number(e.qty) || 0) * (Number(e.cost) || 0);
           gasBuy += v;
           const ag = e.agent || 'TT Gas';
           gasByAgent[ag] = (gasByAgent[ag] || 0) + v;
@@ -3971,10 +4292,22 @@
       di.onchange = () => { if (di.value) viewReport(di.value); };
       const num = n => Math.round(n).toLocaleString('en-US'), r2 = x => Math.round(x * 100) / 100;
 
-      const sd = sales.filter(s => !s.voided && !isDropoffUnpaid(s) && saleEffAt(s) >= a && saleEffAt(s) <= b).sort((x, y) => saleEffAt(x) - saleEffAt(y));
+      const sd = sales.filter(s => !s.voided && !isDropoffSale(s) && saleEffAt(s) >= a && saleEffAt(s) <= b).sort((x, y) => saleEffAt(x) - saleEffAt(y));
       const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 }, pin = { cash: 0, kpay: 0, wave: 0, aya: 0 };
       sd.forEach(s => partsOf(s).forEach(x => { if (x.m in by) by[x.m] += x.a; }));
-      sales.forEach(s => { if (s.voided || isDropoffUnpaid(s)) return; const t = partTime(s); if (t >= a && t <= b) partsOf(s).forEach(x => { if (x.m in pin) pin[x.m] += x.a; }); });
+      sales.forEach(s => { if (s.voided || isDropoffSale(s)) return; const t = partTime(s); if (t >= a && t <= b) partsOf(s).forEach(x => { if (x.m in pin) pin[x.m] += x.a; }); });
+      sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
+        if (r.at >= a && r.at <= b) (r.parts || []).forEach(x => {
+          if (x.m in by) by[x.m] += Number(x.a) || 0;
+          if (x.m in pin) pin[x.m] += Number(x.a) || 0;
+        });
+      }));
+      // Pending/COD invoice collections are cash receipts on the actual collection date.
+      sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
+        if (c.at >= a && c.at <= b) (c.parts || []).forEach(x => {
+          if (x.m in pin) pin[x.m] += Number(x.a) || 0;
+        });
+      }));
 
       const col = { cash: 0, kpay: 0, wave: 0, aya: 0 }, pd = pays.filter(x => x.at >= a && x.at <= b).sort((x, y) => x.at - y.at);
       pd.forEach(x => { col[x.method] += x.amount; });
@@ -4025,13 +4358,27 @@
       if (repTab === 1) {
         const rows = [];
         sd.forEach(s => s.lines.forEach(l => rows.push({ s, l })));
+        let dropoffEventCount = 0;
+        sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
+          if (r.at < a || r.at > b) return;
+          dropoffEventCount++;
+          (r.lines || []).forEach(x => {
+            const original = s.lines && s.lines[x.lineIndex];
+            if (!original) return;
+            const qty = Number(x.qty) || 0;
+            rows.push({
+              s: { ...s, at: r.at, paidAt: r.at, parts: r.parts || [], tag: 'လာယူမှု' },
+              l: { ...original, qty, price: qty > 0 ? (Number(x.amount) || 0) / qty : 0 }
+            });
+          });
+        }));
         const agg = {};
         rows.forEach(({ l }) => { const o = agg[l.name] = agg[l.name] || { q: 0, v: 0, u: l.unit }; o.q += l.qty; o.v += amt(l); });
         const total = by.cash + by.kpay + by.wave + by.aya + by.credit + by.pending, focN = rows.filter(({ l }) => l.foc).length;
         body = [
           ...pendBanner(),
           h('div', { class: 'card' },
-            h('b', {}, 'ရောင်းချမှု စာရင်း (' + sd.length + ' ကြိမ်)'),
+            h('b', {}, 'ရောင်းချမှု စာရင်း (' + (sd.length + dropoffEventCount) + ' ကြိမ်)'),
             tr('ပစ္စည်းအမည်', 'အရေအတွက်', 'ဈေးနှုန်း', 'သင့်ငွေ', 'h'),
             ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + (s.cylinderWeight ? ' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight) : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
             tr('စုစုပေါင်း', '', '', num(total), 'h'),
@@ -4114,6 +4461,23 @@
         const expCash = MTH.map((m, i) => ops[i] === null ? 0 : ops[i] + pin[m] + col[m] + compInByM[m] + facRefByM[m] + loanInByM[m] + depInByM[m] + rentInByM[m] + xferInByM[m] - om[m] - loanOutByM[m] - gasRefByM[m] - depOutByM[m] - xferOutByM[m]);
         const totCashBook = expCash.reduce((x, y) => x + y, 0);
         const cashInputs = MTH.map((m, i) => h('input', { type: 'number', inputmode: 'numeric', placeholder: PAY[m] + ' မြေပြင်လက်ကျန်', value: Math.round(expCash[i]) }));
+        const accountDiffLabels = MTH.map((m,i)=>h('small',{},'Actual: '+money(Math.round(expCash[i]))+' · Difference: '+money(0)));
+        const refreshAccountDiffs = () => accountDiffLabels.forEach((el,i)=>{const v=Number(cashInputs[i].value)||0;el.textContent='Actual: '+money(v)+' · Difference: '+money(v-expCash[i]);});
+        cashInputs.forEach(x=>{x.oninput=refreshAccountDiffs;x.onchange=refreshAccountDiffs;});
+        // Cash Drawer denomination count. Actual cash is derived from physical notes, not typed as a lump sum.
+        const CASH_DENOMS = [50,100,200,500,1000,5000,10000];
+        const denomInputs = CASH_DENOMS.map(v => h('input',{type:'number',inputmode:'numeric',min:'0',step:'1',value:'0',placeholder:v.toLocaleString('en-US')+' တန် အရေအတွက်'}));
+        const denomTotal = () => CASH_DENOMS.reduce((sum,v,i)=>sum + v * Math.max(0,Math.floor(Number(denomInputs[i].value)||0)),0);
+        const denomSummary = h('b',{},'Cash Drawer စုစုပေါင်း: '+money(0));
+        const refreshDenoms = () => { const v=denomTotal(); cashInputs[0].value=String(v); denomSummary.textContent='Cash Drawer စုစုပေါင်း: '+money(v); };
+        denomInputs.forEach(x=>{x.oninput=refreshDenoms;x.onchange=refreshDenoms;});
+        cashInputs[0].readOnly = true;
+        const walletReview = h('input',{type:'checkbox',style:'width:auto;margin-right:8px'});
+        const walletReviewLabel = h('label',{style:'display:flex;align-items:center'},walletReview,'KPay / Wave / AyA Wallet transaction history များကို စစ်ဆေးအတည်ပြုပြီးပါပြီ');
+        const walletPending = cf.filter(e=>!e.voided && !e.reviewed && ['owner_wallet_tx','wallet_tx'].includes(e.type) && e.at>=a && e.at<=b);
+        const walletPendingBox = h('div',{class:'msg',style:walletPending.length?'background:#FFF3E8;color:#9A4308':''},
+          walletPending.length ? 'အတည်ပြုရန် Wallet မှတ်တမ်း '+walletPending.length+' ခု ရှိသည်။' : 'အတည်ပြုရန် မှတ်တမ်းအသစ် မတွေ့ပါ။',
+          ...walletPending.map(e=>h('div',{class:'li'},h('span',{},dkey(e.at)+' · '+(e.label||e.desc||e.note||e.type)+' · '+(PAY[e.method||e.m]||e.method||e.m||'')),h('b',{},money(Number(e.amount||e.amt)||0)))));
 
         const vissCyl = gasEv.filter(e => e.type === 'cyl' && !e.closed && e.role === 'viss').sort((x, y) => x.at - y.at)[0];
         const canCyl = gasEv.filter(e => e.type === 'cyl' && !e.closed && e.role === 'can').sort((x, y) => x.at - y.at)[0];
@@ -4129,25 +4493,50 @@
         const closeDayBtn = h('button', {
           class: 'o',
           onclick: async () => {
-            const physCash = cashInputs.map(inp => parseFloat(inp.value) || 0);
+            if (prevClose) return note(msg, 'ဒီရက်အတွက် စာရင်းပိတ်ပြီးသား ဖြစ်ပါတယ်။ ပြင်ဆင်ရန် Admin ထံ ဆက်သွယ်ပြီး စာရင်းတိုက်စစ်ပါ။');
+            if (cashInputs.some(inp => inp.value.trim() === '' || !Number.isFinite(Number(inp.value)) || Number(inp.value) < 0))
+              return note(msg, 'Cash / KPay / Wave / AYA လက်ကျန်အားလုံးကို သုညအပါအဝင် ထည့်သွင်းပါ။ အလွတ်မထားရပါ။');
+            if (denomInputs.some(inp=>inp.value.trim()==='' || !Number.isFinite(Number(inp.value)) || Number(inp.value)<0 || !Number.isInteger(Number(inp.value)))) return note(msg,'ငွေစက္ကူတန်ဖိုးအလိုက် အရေအတွက်ကို သုညအပါအဝင် မှန်ကန်စွာဖြည့်ပါ။');
+            refreshDenoms();
+            if (!walletReview.checked) return note(msg,'Daily Closing မတိုင်မီ Owner Wallet transaction history ကို စစ်ဆေးပြီး အတည်ပြုပါ။');
+            if (!(await guardMonthLock(stampAt(k), msg))) return;
+            const cashRaw = cashInputs.map(inp => String(inp.value == null ? '' : inp.value).trim());
+            if (cashRaw.some(v => v === '' || !Number.isFinite(Number(v)) || Number(v) < 0)) {
+              return note(msg, 'ငွေလက်ကျန်အားလုံးကို 0 သို့မဟုတ် အပေါင်းကိန်းဖြင့် ဖြည့်ပါ။ ဗလာနှင့် အနုတ်တန်ဖိုး မရပါ။');
+            }
+            const physCash = cashRaw.map(Number);
             const totPhysCash = physCash.reduce((x, y) => x + y, 0);
             const cashDiff = totPhysCash - totCashBook;
-            const pViss = parseFloat(vissPhysIn.value); const pCan = parseFloat(canPhysIn.value);
-            if (isNaN(pViss) || isNaN(pCan)) return note(msg, 'လက်ကျန်အိုး ပိဿာများ ထည့်ပါ။');
+            const accountDiffs = physCash.map((v,i)=>({method:MTH[i],expected:expCash[i],actual:v,diff:v-expCash[i]}));
+            const anyMoneyDiff = accountDiffs.some(x=>Math.abs(x.diff)>=1);
+            const vissRaw = String(vissPhysIn.value == null ? '' : vissPhysIn.value).trim();
+            const canRaw = String(canPhysIn.value == null ? '' : canPhysIn.value).trim();
+            if (!vissRaw || !canRaw || !Number.isFinite(Number(vissRaw)) || !Number.isFinite(Number(canRaw)) || Number(vissRaw) < 0 || Number(canRaw) < 0) {
+              return note(msg, 'ပိဿာအိုးနှင့် ဗူးအိုး လက်ကျန်ကို သုည သို့မဟုတ် အပေါင်းကိန်းဖြင့် မှန်ကန်စွာ ထည့်ပါ။ ဗလာနှင့် အနုတ်တန်ဖိုး မရပါ။');
+            }
+            const pViss = Number(vissRaw); const pCan = Number(canRaw);
             const vissDiff = pViss - vissCylBook; const canDiff = pCan - canCylBook;
             const status = Math.abs(cashDiff) < 1 && Math.abs(vissDiff) < 0.05 && Math.abs(canDiff) < 0.05 && stCheck.value === 'ok' ? 'ကိုက်ညီသည် (Balanced)' : 'ကွာဟချက်ရှိသည် (Variance)';
-            const summary = 'ရက်စွဲ: ' + k + '\nအခြေအနေ: ' + status + '\nငွေလက်ကျန် ကွာဟချက်: ' + (cashDiff >= 0 ? '+' : '') + Math.round(cashDiff) + ' ကျပ်\nပိဿာအိုး ကွာဟချက်: ' + (vissDiff >= 0 ? '+' : '') + r2(vissDiff) + ' viss\nဗူးအိုး ကွာဟချက်: ' + (canDiff >= 0 ? '+' : '') + r2(canDiff) + ' viss\n\nကတ္တားချိန်ထားတဲ့ လက်ကျန်ပိဿာအတိုင်း ပြင်ဆင်ပြီး ယနေ့စာရင်း ပိတ်မလား?';
+            if ((anyMoneyDiff || Math.abs(vissDiff)>=0.05 || Math.abs(canDiff)>=0.05 || stCheck.value==='diff') && !closeNote.value.trim()) return note(msg,'စာရင်းကွာဟချက်ရှိပါက အကြောင်းရင်းကို မဖြစ်မနေ ရေးထည့်ပါ။');
+            const acctText = accountDiffs.map(x=>PAY[x.method]+': စာရင်း '+money(x.expected)+' / အမှန် '+money(x.actual)+' / ကွာ '+(x.diff>=0?'+':'')+money(x.diff)).join('\n');
+            const summary = 'ရက်စွဲ: ' + k + '\nအခြေအနေ: ' + status + '\n'+acctText+'\nCash Drawer denomination total: '+money(denomTotal())+'\nOwner Wallet history: အတည်ပြုပြီး\nပိဿာအိုး ကွာဟချက်: ' + (vissDiff >= 0 ? '+' : '') + r2(vissDiff) + ' viss\nဗူးအိုး ကွာဟချက်: ' + (canDiff >= 0 ? '+' : '') + r2(canDiff) + ' viss\nအကြောင်းရင်း: '+(closeNote.value.trim()||'မရှိ')+'\n\nယနေ့စာရင်း ပိတ်မလား?';
             if (!(await uiConfirm(summary))) return;
 
             const now = Date.now();
-            await run(['cf', 'gasEv'], 'readwrite', t => {
-              const os = t.objectStore('cf');
-              MTH.forEach((m, i) => os.add({ id: uuid(), at: now, type: 'bal', kind: 'close', date: k, method: m, amt: physCash[i] }));
-              os.add({ id: uuid(), at: now, type: 'dayclose', date: k, status, cashBook: totCashBook, cashPhys: totPhysCash, vissBook: vissCylBook, vissPhys: pViss, canBook: canCylBook, canPhys: pCan, stockOk: stCheck.value === 'ok', note: closeNote.value.trim() });
-              const gos = t.objectStore('gasEv');
+            try {
+              await run(['cf', 'gasEv'], 'readwrite', t => {
+                const os = t.objectStore('cf');
+                walletPending.forEach(e=>os.put({...e,reviewed:true,reviewedAt:now}));
+                os.add({ id: 'dayclose-' + k, at: now, type: 'dayclose', date: k, status, cashBook: totCashBook, cashPhys: totPhysCash, accountDiffs, cashDenominations: Object.fromEntries(CASH_DENOMS.map((v,i)=>[String(v),Math.floor(Number(denomInputs[i].value)||0)])), cashDrawerCount: denomTotal(), walletReviewed: true, walletReviewAt: now, walletPendingCount: walletPending.length, vissBook: vissCylBook, vissPhys: pViss, canBook: canCylBook, canPhys: pCan, stockOk: stCheck.value === 'ok', note: closeNote.value.trim() });
+                MTH.forEach((m, i) => os.add({ id: uuid(), at: now, type: 'bal', kind: 'close', date: k, method: m, amt: physCash[i] }));
+                const gos = t.objectStore('gasEv');
               if (vissCyl && Math.abs(vissDiff) >= 1e-6) gos.put({ ...vissCyl, adj: (vissCyl.adj || 0) + vissDiff, log: [...(vissCyl.log || []), { at: now, t: 'close weigh ' + r2(vissCylBook) + '→' + r2(pViss) }] });
-              if (canCyl && Math.abs(canDiff) >= 1e-6) gos.put({ ...canCyl, adj: (canCyl.adj || 0) + canDiff, log: [...(canCyl.log || []), { at: now, t: 'close weigh ' + r2(canCylBook) + '→' + r2(pCan) }] });
-            });
+                if (canCyl && Math.abs(canDiff) >= 1e-6) gos.put({ ...canCyl, adj: (canCyl.adj || 0) + canDiff, log: [...(canCyl.log || []), { at: now, t: 'close weigh ' + r2(canCylBook) + '→' + r2(pCan) }] });
+              });
+            } catch (err) {
+              if (err && err.name === 'ConstraintError') return note(msg, 'ဒီရက်အတွက် စာရင်းပိတ်ပြီးသား ဖြစ်ပါတယ်။ စာရင်းကို ပြန်စစ်ပါ။');
+              return note(msg, 'စာရင်းပိတ်မအောင်မြင်ပါ။ ' + (err && err.message || err));
+            }
             await reload();
             viewReport(k, 5);
             note(msg, 'ယနေ့ (' + k + ') စာရင်း ပိတ်သိမ်းပြီး လက်ကျန်အိုး ပိဿာများနှင့် ငွေလက်ကျန်များကို မနက်ဖြန် အဖွင့်စာရင်းအဖြစ် သိမ်းဆည်းပြီးပါပြီ။', 1);
@@ -4157,17 +4546,21 @@
         body = [
           prevClose ? h('div', { class: 'msg k' }, '✓ ' + k + ' အတွက် စာရင်းပိတ်ပြီးသား (' + prevClose.status + ') · ငွေ ' + money(prevClose.cashPhys)) : '',
           h('div', { class: 'card' },
-            h('b', {}, '၁။ ငွေစာရင်း တိုက်စစ်ရန် (စာရင်းအရ စုစုပေါင်း: ' + money(totCashBook) + ')'),
-            ...MTH.map((m, i) => h('div', {}, h('label', {}, PAY[m] + ' (စာရင်းအရ ' + money(expCash[i]) + ')'), cashInputs[i]))
+            h('b', {}, '၁။ Cash Drawer — ငွေစက္ကူအလိုက် ရေတွက်ရန်'),
+            h('small',{},'ငွေသားအမှန်ပမာဏကို ငွေစက္ကူအရေအတွက်မှ အလိုအလျောက်တွက်ပါမည်။'),
+            ...CASH_DENOMS.map((v,i)=>h('div',{},h('label',{},v.toLocaleString('en-US')+' ကျပ်တန် အရေအတွက်'),denomInputs[i])),denomSummary,
+            h('hr'),h('b',{},'၂။ Owner Wallet / Account တိုက်စစ်ရန်'),
+            ...MTH.map((m, i) => h('div', {}, h('label', {}, PAY[m] + ' · Expected ' + money(expCash[i])), cashInputs[i], accountDiffLabels[i])),
+            walletPendingBox,walletReviewLabel
           ),
           h('div', { class: 'card' },
-            h('b', {}, '၂။ လက်ကျန်အိုးများ ကတ္တားချိန်ပြီး ပိတ်ရန်'),
+            h('b', {}, '၃။ လက်ကျန်အိုးများ ကတ္တားချိန်ပြီး ပိတ်ရန်'),
             h('small', {}, 'ဒီနေ့ မကုန်သေးတဲ့ ဖွင့်သုံးဆဲအိုးတွေကို ကတ္တားနဲ့ချိန်ပြီး ကျန်ပိဿာအစစ် ထည့်ပါ (နောက်နေ့ အဖွင့်လက်ကျန် ဖြစ်သွားပါမယ်)။'),
             h('label', {}, 'ပိဿာဖြည့်အိုး လက်ကျန် (စာရင်းအရ ' + r2(vissCylBook) + ' viss) — မြေပြင်ချိန်'), vissPhysIn,
             h('label', {}, 'ဗူးဖြည့်အိုး လက်ကျန် (စာရင်းအရ ' + r2(canCylBook) + ' viss) — မြေပြင်ချိန်'), canPhysIn
           ),
           h('div', { class: 'card' },
-            h('b', {}, '၃။ ပစ္စည်းစာရင်း & အတည်ပြုချက်'),
+            h('b', {}, '၄။ ပစ္စည်းစာရင်း & အတည်ပြုချက်'),
             h('label', {}, 'ပစ္စည်းလက်ကျန် စစ်ဆေးမှု'), stCheck,
             h('label', {}, 'မှတ်ချက်'), closeNote,
             closeDayBtn
@@ -5528,6 +5921,12 @@
           const vOwn = parseInt(s40OwnIn.value) || 0;
           const vGas = parseInt(sGasIn.value) || 0;
           const effAt = stampAt(dtIn.value);
+          if (![v40, v47, vOwn, vGas].every(v => Number.isFinite(v) && v >= 0))
+            return uiAlert('အိုးလက်ကျန် အရေအတွက်များကို သုည သို့မဟုတ် အပေါင်းကိန်းသာ ထည့်ပါ။');
+          if (!(await guardMonthLock(effAt))) return;
+          const duplicateOpening = cf.some(e => !e.voided && e.type === 'o2site' && e.isOpening &&
+            ck(e.site) === ck(canon) && dkey(e.at) === dkey(effAt));
+          if (duplicateOpening) return uiAlert('ဒီဆိုဒ်အတွက် ဒီရက်စွဲမှာ Opening Balance ရှိပြီးသားပါ။ ထပ်မသိမ်းပါနှင့်။');
 
           saveObBtn.disabled = true;
           await run('cf', 'readwrite', t => {
@@ -5726,6 +6125,7 @@
               }
               cfStore.add({
                 id: delivId, at: effAt, type: 'o2site', site: canonicalSite,
+                deliveryId: delivId,
                 del40Fac: df40, del47Fac: df47, del40Own: down40,
                 delGas: dgas, delGasViss: dgasViss,
                 emp40Fac: ef40, emp47Fac: ef47, emp40Own: eown40, empGas: egas,
@@ -5733,8 +6133,8 @@
                 saleId: linkedSaleId, note: (chosenSiteOwnFill ? '[' + chosenSiteOwnFill.label + '] ' : '') + noteIn.value.trim()
               });
               if (chosenSiteOwnFill) {
-                t.objectStore('gasEv').put({ ...chosenSiteOwnFill, status: 'delivered', deliveredAt: effAt, deliveredTo: canonicalSite, saleId: linkedSaleId });
-                cfStore.add({ id: uuid(), at: effAt + 1, type: 'shell', cust: canonicalSite, qty: 1, note: chosenSiteOwnFill.label + ' (O2 Delivery)' });
+                claimOwnGasFillInTx(t, chosenSiteOwnFill.id, { status: 'delivered', deliveredAt: effAt, deliveredTo: canonicalSite, saleId: linkedSaleId, deliveryId: delivId });
+                cfStore.add({ id: uuid(), at: effAt + 1, type: 'shell', saleId: linkedSaleId, deliveryId: delivId, cust: canonicalSite, qty: 1, note: chosenSiteOwnFill.label + ' (O2 Delivery)' });
               }
               if (linkedSaleId && saleLines.length) {
                 t.objectStore('sales').add({
@@ -5891,11 +6291,35 @@
                           if (!(await guardMonthLock(r.at, msg))) return;
                           if (!(await uiConfirm('ဒီမှတ်တမ်းကို ဖျက်မလား? Cloud Sync ဖြင့် ကျန်ဖုန်းများတွင်ပါ တစ်ခါတည်း ပျက်သွားပါမည်။'))) return;
                           const now = Date.now();
-                          await run(['cf', 'sales'], 'readwrite', t => {
-                            t.objectStore('cf').put({ ...r, voided: true, voidedAt: now });
+                          const linkedOwnFill = gasEv.find(e => !e.voided && e.type === 'own_gas_fill' &&
+                            ((r.saleId && e.saleId === r.saleId) || e.deliveryId === r.id));
+                          if (linkedOwnFill && linkedOwnFill.status !== 'delivered') {
+                            return uiAlert('ဒီ Delivery မှ ဆိုင်ပိုင် Gas Fill ကို အသုံးပြုပြီး/အခြေအနေပြောင်းထားပြီးပါပြီ။ Stock ကို အလိုအလျောက်ပြန်မပြင်ဘဲ Admin စစ်ဆေးရန်လိုပါသည်။');
+                          }
+                          await run(['cf', 'sales', 'gasEv'], 'readwrite', t => {
+                            const cfStore = t.objectStore('cf');
+                            const gasStore = t.objectStore('gasEv');
+                            cfStore.put({ ...r, voided: true, voidedAt: now });
                             if (r.saleId) {
                               const linked = sales.find(s => s.id === r.saleId);
-                              if (linked) t.objectStore('sales').put({ ...linked, voided: true, voidedAt: now });
+                              if (linked && !linked.voided) t.objectStore('sales').put({ ...linked, voided: true, voidedAt: now });
+                              cf.filter(e => !e.voided && e.saleId === r.saleId && ['deliv_way', 'shell'].includes(e.type))
+                                .forEach(e => cfStore.put({ ...e, voided: true, voidedAt: now }));
+                            }
+                            cf.filter(e => !e.voided && e.type === 'shell' && e.deliveryId === r.id)
+                              .forEach(e => cfStore.put({ ...e, voided: true, voidedAt: now }));
+                            gasEv.filter(e => !e.voided && e.type === 'own_gas_fill' &&
+                              ((r.saleId && e.saleId === r.saleId) || e.deliveryId === r.id))
+                              .forEach(e => {
+                                const restored = { ...e, status: 'full' };
+                                delete restored.voided; delete restored.voidedAt;
+                                delete restored.deliveredAt; delete restored.deliveredTo;
+                                delete restored.saleId; delete restored.deliveryId;
+                                gasStore.put(restored);
+                              });
+                            if (r.saleId) {
+                              gasEv.filter(e => !e.voided && e.saleId === r.saleId && e.type !== 'own_gas_fill')
+                                .forEach(e => gasStore.put({ ...e, voided: true, voidedAt: now }));
                             }
                           });
                           await reload();
@@ -6022,7 +6446,7 @@
         }
         if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
         if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-          navigator.serviceWorker.register('sw.js').catch(() => {});
+          navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
         }
       } catch (e) {
         hideSplash();
