@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s48</title>
+  <title>AUNG Gas Solutions POS v24-s57-dev</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1176,7 +1176,7 @@
       const c = stk.filter(e => e.pid === p.id && e.type === 'count').sort((a, b) => b.at - a.at)[0];
       if (!c) return null;
       let n = c.qty;
-      stk.forEach(e => { if (e.pid === p.id && !e.voided && e.at > c.at && (e.type === 'buy' || e.type === 'ret')) n += e.qty; });
+      stk.forEach(e => { if (e.pid === p.id && !e.voided && e.at > c.at && (e.type === 'buy' || e.type === 'ret' || e.type === 'adjust')) n += Number(e.qty) || 0; });
       sales.concat(leadSales).forEach(x => { if (!x.voided && x.at > c.at) x.lines.forEach(l => { if (l.pid === p.id) n -= l.qty; }); });
       return n;
     }
@@ -1540,7 +1540,7 @@
         gas: 'viss',
         ownFill: f
       }));
-      const allSaleChoices = [...virtualOwnProds, ...products];
+      const allSaleChoices = [...virtualOwnProds, ...products.filter(p => p.medianRole !== 'shell')];
 
       const dl = h('datalist', { id: 'pl' }, allSaleChoices.map(p => h('option', { value: p.name })));
       const cl = h('datalist', { id: 'cl' }, customers().map(c => h('option', { value: c.name })));
@@ -2399,6 +2399,154 @@
         }
       }, products.length ? 'Gas ပစ္စည်း ၂ ခု ပြန်ထည့်မည်' : 'နမူနာပစ္စည်းများ ပြန်ထည့်မည်') : '';
       const r2 = x => Math.round(x * 100) / 100, sumEl = h('div', { class: 'msg', style: 'background:#E8EEF7;color:var(--navy)' });
+      const MEDIAN_FILL_COST = 2500;
+      const medianShell = products.find(p => p.medianRole === 'shell');
+      const medianFilled = products.find(p => p.medianRole === 'filled');
+
+      const setupMedian = h('button', { class: 'o', onclick: async () => {
+        const shellMatches = products.filter(p => p.medianRole === 'shell' || p.name.toLowerCase() === 'median ဗူးခွံအလွတ်');
+        const filledMatches = products.filter(p => p.medianRole === 'filled' || p.name.toLowerCase() === 'median gas ဗူးသစ်');
+        if (shellMatches.length > 1 || filledMatches.length > 1) return note(msg, 'Median အမျိုးအစားတစ်ခုထက်ပို၍ တွေ့နေပါတယ်။ မည်သည့်ပစ္စည်းကို သုံးမည်ကို မရွေးဘဲ အလိုအလျောက်မပြောင်းထားပါ။');
+        const oldShell = shellMatches[0] || null, oldFilled = filledMatches[0] || null;
+        const shellId = oldShell ? oldShell.id : uuid(), filledId = oldFilled ? oldFilled.id : uuid();
+        const shellHasUnknownOrOnHand = !!oldShell && stockOf(oldShell) !== 0;
+        const filledHasUnknownOrOnHand = !!oldFilled && stockOf(oldFilled) !== 0;
+        const shellCost = shellHasUnknownOrOnHand ? (Number(oldShell.buyPrice) || 3500) : 3500;
+        const filledCost = filledHasUnknownOrOnHand ? (Number(oldFilled.buyPrice) || 6000) : 6000;
+        const existingText = (oldShell || oldFilled) ? '\nလက်ရှိ Median ပစ္စည်းကို ID မပြောင်းဘဲ အသုံးပြုမည်။ ယခင်ရောင်းဘောင်ချာများ၏ အရင်းတွက်ချက်မှုကို မပြောင်းစေရန် လိုအပ်သော cost snapshot ကို အရင်ထိန်းသိမ်းမည်။ လက်ကျန်မသိ/ရှိနေသော ပစ္စည်း၏ ယခင်ဝယ်ဈေးကို မပြောင်းပါ။' : '';
+        if (!(await uiConfirm('Median ပစ္စည်း ၂ မျိုးကို သီးခြားပြင်ဆင်မည်။\n၁။ Median ဗူးခွံအလွတ် — စံဝယ်ဈေး ၃,၅၀၀ ကျပ်\n၂။ Median Gas ဗူးသစ် — ဖြည့်ပြီးသား၊ စံအရင်း ၆,၀၀၀ ကျပ်' + existingText + '\n\nပစ္စည်း ၂ မျိုး၏ စတင်လက်ကျန်ကို ကိုယ်တိုင်ရေတွက်သတ်မှတ်ပါမည်။ ဆက်လုပ်မလား?'))) return;
+        const now = Date.now();
+        const shellProd = oldShell
+          ? { ...oldShell, medianRole: 'shell', buyPrice: shellCost, cat: oldShell.cat || 'LPG အိုး/ဗူး', unit: oldShell.unit || 'ဗူး' }
+          : { id: shellId, at: now, name: 'Median ဗူးခွံအလွတ်', cat: 'LPG အိုး/ဗူး', unit: 'ဗူး', sample: false, medianRole: 'shell', buyPrice: 3500, sellPrice: 0 };
+        const filledProd = oldFilled
+          ? { ...oldFilled, medianRole: 'filled', buyPrice: filledCost, cat: oldFilled.cat || 'LPG အိုး/ဗူး', unit: oldFilled.unit || 'ဗူး' }
+          : { id: filledId, at: now, name: 'Median Gas ဗူးသစ်', cat: 'LPG အိုး/ဗူး', unit: 'ဗူး', sample: false, medianRole: 'filled', buyPrice: 6000, sellPrice: 0 };
+        // Median LPG products must use regular product stock/COGS, never the Gas-viss or O2 paths.
+        delete shellProd.gas; delete shellProd.o2;
+        delete filledProd.gas; delete filledProd.o2;
+        // Preserve the exact historic fallback COGS before changing product buyPrice.
+        const legacySales = sales.concat(leadSales).map(s => {
+          let changed = false;
+          const lines = (s.lines || []).map(l => {
+            const oldCost = l.pid === shellId ? Number(oldShell && oldShell.buyPrice) || 0
+              : l.pid === filledId ? Number(oldFilled && oldFilled.buyPrice) || 0 : null;
+            if (oldCost !== null && (l.buyPriceAtSale === undefined || l.buyPriceAtSale === null)) {
+              changed = true; return { ...l, buyPriceAtSale: oldCost };
+            }
+            return l;
+          });
+          return changed ? { ...s, lines } : null;
+        }).filter(Boolean);
+        try {
+          await run(['products', 'sales'], 'readwrite', t => {
+            t.objectStore('products').put(shellProd);
+            t.objectStore('products').put(filledProd);
+            legacySales.forEach(s => t.objectStore('sales').put(s));
+          });
+          await reload(); viewProducts();
+          note($('#app').querySelector('.msg') || msg, 'Median ပစ္စည်း ၂ မျိုး ပြင်ဆင်ပြီးပါပြီ။ နှစ်မျိုးလုံးကို “ရေတွက်” မှာ လက်ရှိလက်ကျန် ထည့်ပါ။ ယခင် Invoice အရင်းမှတ်တမ်းများကို မပြောင်းထားပါ။', 1);
+        } catch (e) { note(msg, 'Median ပစ္စည်း မပြင်ဆင်နိုင်ပါ: ' + (e && e.message || e)); }
+      } }, 'Median စာရင်း စတင်ပြင်ဆင်မည်');
+
+      const buyMedianShell = async (p, st) => {
+        if (st === null) return note(msg, 'Median ဗူးခွံအလွတ်ကို အရင် “ရေတွက်” ပြီး စတင်လက်ကျန် ထည့်ပါ။');
+        const qtyRaw = await uiPrompt('ဝယ်ယူမည့် Median ဗူးခွံအရေအတွက် (ဗူး) — တစ်ဖါ ၂၈ ဗူး', '28', 'number');
+        if (qtyRaw === null) return;
+        const qty = Number(qtyRaw);
+        if (!Number.isInteger(qty) || qty <= 0) return note(msg, 'ဗူးအရေအတွက်ကို ၁ ထက်မငယ်သော ကိန်းပြည့်ဖြင့် ထည့်ပါ။');
+        const costRaw = await uiPrompt('ဗူးခွံတစ်ဗူး ဝယ်ဈေး (ကျပ်)', String(Number(p.buyPrice) || 3500), 'number');
+        if (costRaw === null) return;
+        const cost = Number(costRaw);
+        if (!Number.isFinite(cost) || cost <= 0) return note(msg, 'ဗူးခွံဝယ်ဈေးကို 0 ထက်ကြီးသော ငွေပမာဏ ထည့်ပါ။');
+        const filledQty = stockOf(medianFilled);
+        if ((st > 0 || filledQty !== 0) && Math.abs(cost - (Number(p.buyPrice) || 3500)) > 0.001)
+          return note(msg, 'ဗူးခွံအလွတ် သို့မဟုတ် ဖြည့်ပြီးသားဗူး လက်ကျန်ရှိနေသဖြင့် ဝယ်ဈေးအသစ်ဖြင့် အရင်လက်ကျန်ကို ပြန်မတန်ဖိုးသတ်မှတ်နိုင်ပါ။ လက်ကျန် ၂ မျိုးလုံး သုညဖြစ်မှ ဈေးပြင်ပါ။');
+        const ch = await uiPrompt('ငွေပေးချေမှု ရွေးပါ\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay\n5 = အကြွေးဝယ် (ပေးရန်ကျန်စာရင်းထဲ ထည့်မည်)', '1', 'number');
+        if (ch === null) return;
+        const method = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch).trim()] || null;
+        const credit = String(ch).trim() === '5';
+        if (!method && !credit) return note(msg, 'ငွေပေးချေမှု ၁ မှ ၅ အထိ ရွေးပါ။');
+        const total = qty * cost, now = Date.now();
+        if (!(await guardMonthLock(now, msg))) return;
+        const confirm = 'Median ဗူးခွံအလွတ် ' + qty + ' ဗူး ဝယ်ယူမှု\nတစ်ဗူး ' + money(cost) + '\nစုစုပေါင်း ' + money(total) + '\n' + (credit ? 'အကြွေးဝယ် — ပေးရန်ကျန်စာရင်းထဲ ထည့်မည်။' : PAY[method] + ' မှ ငွေထွက်မည်။') + '\n\nInventory ပိုင်ဆိုင်မှုအဖြစ်သာ မှတ်မည်ဖြစ်ပြီး P&L အသုံးစရိတ်မဟုတ်ပါ။ မှတ်မလား?';
+        if (!(await uiConfirm(confirm))) return;
+        const stockId = uuid();
+        try {
+          await run(['stk', 'products', 'cf'], 'readwrite', t => {
+            t.objectStore('stk').add({ id: stockId, at: now, pid: p.id, name: p.name, type: 'buy', qty, cost, totalCost: total, payCh: method || 'credit', paid: !credit, isInventoryAsset: true });
+            if (st === 0) t.objectStore('products').put({ ...p, buyPrice: cost });
+            if (!credit) t.objectStore('cf').add({ id: uuid(), at: now, type: 'invbuy', desc: 'Median ဗူးခွံ Inventory ဝယ်ယူမှု × ' + qty + ' ဗူး', amt: total, m: method, linkedStkId: stockId });
+          });
+          await reload(); viewProducts();
+          note($('#app').querySelector('.msg') || msg, 'Median ဗူးခွံ ' + qty + ' ဗူး ဝယ်ယူမှုကို Inventory အဖြစ် မှတ်ပြီးပါပြီ။ ' + (credit ? 'ပေးရန်ကျန်စာရင်းထဲ ထည့်ထားပါတယ်။' : 'ငွေထွက်စာရင်းထဲ ထည့်ထားပါတယ်။ P&L စရိတ်မဟုတ်ပါ။'), 1);
+        } catch (e) { note(msg, 'ဗူးခွံဝယ်ယူမှု မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+      };
+
+      const fillMedian = h('button', { class: 'o', onclick: async () => {
+        if (!medianShell || !medianFilled) return note(msg, 'Median ပစ္စည်း ၂ မျိုးကို အရင် စတင်ပြင်ဆင်ပါ။');
+        const emptyQty = stockOf(medianShell), filledQty = stockOf(medianFilled);
+        if (emptyQty === null || filledQty === null) return note(msg, 'ဖြည့်မီ Median ဗူးခွံအလွတ်နှင့် ဖြည့်ပြီးသားဗူး ၂ မျိုးလုံးကို “ရေတွက်” ပြီး စတင်လက်ကျန် သတ်မှတ်ပါ။');
+        const canCyl = gasEv.filter(e => e.type === 'cyl' && !e.closed && e.role === 'can').sort((a,b)=>a.at-b.at)[0];
+        if (!canCyl) return note(msg, 'လက်ရှိဖွင့်သုံးနေသော ဗူးဖြည့်အိုး (Can-Refill) မရှိပါ။ အရင်ဖွင့်ပါ။');
+        const tankViss = gasRemOf(canCyl);
+        const qRaw = await uiPrompt('ဖြည့်မည့် Median ဗူးအရေအတွက် (ဗူး)\nဗူးခွံအလွတ် လက်ကျန်: ' + r2(emptyQty) + ' ဗူး\nဗူးဖြည့်အိုး လက်ကျန်: ' + r2(tankViss) + ' viss\n၁ viss = ၇ ဗူး', '', 'number');
+        if (qRaw === null) return;
+        const qty = Number(qRaw);
+        if (!Number.isInteger(qty) || qty <= 0) return note(msg, 'ဖြည့်မည့်အရေအတွက်ကို ၁ နှင့်အထက်ရှိသော ကိန်းပြည့်ဖြင့် ထည့်ပါ။');
+        if (qty > emptyQty) return note(msg, 'ဗူးခွံအလွတ် မလုံလောက်ပါ။ လက်ကျန် ' + r2(emptyQty) + ' ဗူးသာ ရှိပါတယ်။');
+        const useViss = Math.round((qty / 7) * 1000000) / 1000000;
+        if (useViss > tankViss + 0.000001) return note(msg, 'ဗူးဖြည့်အိုး Gas မလုံလောက်ပါ။ လိုအပ် ' + useViss + ' viss၊ လက်ကျန် ' + r2(tankViss) + ' viss ဖြစ်ပါတယ်။');
+        const shellCost = Number(medianShell.buyPrice);
+        if (!Number.isFinite(shellCost) || shellCost <= 0) return note(msg, 'ဗူးခွံဝယ်ဈေး မမှန်ပါ။ ဗူးခွံဝယ်ဈေးကို အရင်စစ်ပါ။');
+        const unitCost = shellCost + MEDIAN_FILL_COST;
+        if (filledQty !== 0 && Math.abs((Number(medianFilled.buyPrice) || 0) - unitCost) > 0.001) return note(msg, 'ဖြည့်ပြီးသား Median ဗူး လက်ကျန်ရှိနေပြီး အရင်းဈေး မတူနေပါသည်။ လက်ကျန်အားလုံး ရောင်းပြီး သုညဖြစ်မှ အရင်းအသစ်ဖြင့် ထပ်ဖြည့်ပါ။');
+        const now = Date.now();
+        if (!(await guardMonthLock(now, msg))) return;
+        const confirm = 'Median Gas ဗူးသစ် ' + qty + ' ဗူး ဖြည့်မည်။\nဗူးခွံအလွတ် −' + qty + ' ဗူး\nဖြည့်ပြီးသားဗူး +' + qty + ' ဗူး\nဗူးဖြည့်အိုး (' + (canCyl.agent || 'Can-Refill') + ') −' + useViss + ' viss\nတစ်ဗူးအရင်း: ' + money(shellCost) + ' + ' + money(MEDIAN_FILL_COST) + ' = ' + money(unitCost) + '\n\nဤသည် Inventory ပြောင်းလဲမှုသာဖြစ်ပြီး အရောင်း၊ Cash Flow နှင့် P&L Expense ကို မထိခိုက်ပါ။ ဆက်လုပ်မလား?';
+        if (!(await uiConfirm(confirm))) return;
+        const eventId = uuid(); fillMedian.disabled = true;
+        try {
+          await run(['stk', 'gasEv', 'products'], 'readwrite', t => {
+            const st = t.objectStore('stk');
+            st.add({ id: uuid(), at: now, pid: medianShell.id, name: medianShell.name, type: 'adjust', qty: -qty, cost: shellCost, reason: 'median_fill', refId: eventId, note: 'Median ဗူးသစ်ဖြည့်မှု — ဗူးခွံအလွတ်မှ ထုတ်' });
+            st.add({ id: uuid(), at: now, pid: medianFilled.id, name: medianFilled.name, type: 'adjust', qty, cost: unitCost, reason: 'median_fill', refId: eventId, note: 'Median ဗူးသစ်ဖြည့်မှု — ဖြည့်ပြီးသား stock ထဲ ထည့်' });
+            t.objectStore('gasEv').put({ ...canCyl, adj: (canCyl.adj || 0) - useViss, log: [...(canCyl.log || []), { at: now, t: 'Median Gas ဗူးသစ် ' + qty + ' ဗူးဖြည့် · −' + useViss + ' viss' }] });
+            t.objectStore('products').put({ ...medianFilled, buyPrice: unitCost });
+          });
+          await reload(); viewProducts();
+          note($('#app').querySelector('.msg') || msg, 'Median Gas ဗူးသစ် ' + qty + ' ဗူး ဖြည့်ပြီးပါပြီ။ ဗူးခွံ ' + r2(emptyQty - qty) + ' ဗူး၊ ဖြည့်ပြီးသား ' + r2(filledQty + qty) + ' ဗူး၊ ဗူးဖြည့်အိုး ' + r2(tankViss - useViss) + ' viss ကျန်ပါမယ်။', 1);
+        } catch (e) { fillMedian.disabled = false; note(msg, 'Median ဗူးဖြည့်မှု မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+      } }, 'Gas ဗူးသစ် ဖြည့်မည်');
+
+      const editMedianShellPrice = async () => {
+        if (!medianShell || !medianFilled) return;
+        const shellQty = stockOf(medianShell), filledQty = stockOf(medianFilled);
+        if (shellQty !== 0 || filledQty !== 0) return note(msg, 'လက်ရှိ ဗူးခွံအလွတ်နှင့် ဖြည့်ပြီးသားဗူး လက်ကျန် ၂ မျိုးလုံး သုညဖြစ်မှ ဗူးခွံဝယ်ဈေးပြင်နိုင်ပါမည်။ လက်ကျန်အရင်းကို နောက်ပြန်မပြောင်းစေရန် ကာကွယ်ထားခြင်းဖြစ်ပါတယ်။');
+        const raw = await uiPrompt('ဗူးခွံအလွတ် တစ်ဗူး ဝယ်ဈေးအသစ် (ကျပ်)\nဖြည့်ပြီးသားဗူး အရင်းအသစ် = ဤဈေး + ၂,၅၀၀ ကျပ်', String(Number(medianShell.buyPrice) || 3500), 'number');
+        if (raw === null) return;
+        const price = Number(raw);
+        if (!Number.isFinite(price) || price <= 0) return note(msg, 'ဝယ်ဈေးကို 0 ထက်ကြီးသော ငွေပမာဏ ထည့်ပါ။');
+        const now = Date.now();
+        if (!(await guardMonthLock(now, msg))) return;
+        if (!(await uiConfirm('ဗူးခွံဝယ်ဈေး ' + money(price) + ' ကျပ် သတ်မှတ်မည်။\nဖြည့်ပြီးသားဗူး အရင်းအသစ် ' + money(price + MEDIAN_FILL_COST) + ' ကျပ် ဖြစ်ပါမည်။\nယခင်ရောင်းပြီး Invoice များ၏ COGS ကို မပြောင်းပါ။ ဆက်လုပ်မလား?'))) return;
+        try {
+          await run('products', 'readwrite', t => {
+            t.objectStore('products').put({ ...medianShell, buyPrice: price, priceUpdatedAt: now });
+            t.objectStore('products').put({ ...medianFilled, buyPrice: price + MEDIAN_FILL_COST, priceUpdatedAt: now });
+          });
+          await reload(); viewProducts();
+          note($('#app').querySelector('.msg') || msg, 'ဗူးခွံဝယ်ဈေးနှင့် ဖြည့်ပြီးသားဗူး အရင်းအသစ်ကို ပြင်ပြီးပါပြီ။', 1);
+        } catch (e) { note(msg, 'ဝယ်ဈေး မပြင်နိုင်ပါ: ' + (e && e.message || e)); }
+      };
+
+      const medianPanel = medianShell && medianFilled ? h('div', { class: 'card' },
+        h('b', {}, 'Median Gas ဗူးသစ် Inventory'),
+        h('div', { class: 'li' }, h('span', {}, 'ဗူးခွံအလွတ် · ' + (stockOf(medianShell) === null ? 'မရေတွက်ရသေး' : r2(stockOf(medianShell)) + ' ဗူး')), h('b', {}, money(medianShell.buyPrice || 3500) + ' / ဗူး')),
+        h('div', { class: 'li' }, h('span', {}, 'ဖြည့်ပြီးသား · ' + (stockOf(medianFilled) === null ? 'မရေတွက်ရသေး' : r2(stockOf(medianFilled)) + ' ဗူး')), h('b', {}, money(medianFilled.buyPrice || 6000) + ' / ဗူး')),
+        h('small', {}, 'ဖြည့်နှုန်း: ၁ viss = ၇ ဗူး · ဖြည့်တန်ဖိုး: ၂,၅၀၀ ကျပ်/ဗူး · ဗူးခွံဝယ်ငွေသည် Inventory ဖြစ်ပြီး P&L စရိတ်မဟုတ်ပါ။'),
+        h('div', { class: 'row', style: 'margin-top:8px' }, fillMedian)
+      ) : setupMedian;
 
       const row = p => {
         const st = p.gas ? null : stockOf(p);
@@ -2408,6 +2556,7 @@
         const buy = h('button', {
           class: 'n',
           onclick: async () => {
+            if (p.medianRole === 'shell') return buyMedianShell(p, st);
             if (st === null) return need();
             const q_ = parseFloat(await uiPrompt('ဝယ်ယူတဲ့ အရေအတွက် (' + p.unit + ')', '', 'number'));
             if (!(q_ > 0)) return;
@@ -2444,7 +2593,7 @@
             draw();
             note(msg, p.name + ' ဝယ်ယူမှု သိမ်းပြီးပါပြီ' + (totCost > 0 ? (payM ? ' (' + PAY[payM] + ' စရိတ်ထဲပါ မှတ်ပြီး)' : ' (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်ပြီး)') : '') + '။', 1);
           }
-        }, 'ဝယ်');
+        }, p.medianRole === 'shell' ? 'ဗူးခွံဝယ်' : 'ဝယ်');
 
         const cnt = h('button', {
           class: 'n',
@@ -2496,7 +2645,7 @@
         const badge = p.gas ? h('small', {}, '(Gas စာရင်း tab မှာ ကြည့်ပါ)') : p.o2 === 'refill' ? h('small', {}, '(Oxygen tab မှာ ကြည့်ပါ)') : st === null ? h('small', { style: 'color:#9A4308' }, 'လက်ကျန် မရေတွက်ရသေး' + priceInfo) : h('b', { style: 'color:' + (st <= 0 ? 'var(--red)' : 'var(--ok)') }, 'လက်ကျန် ' + r2(st) + ' ' + p.unit + priceInfo);
         return h('div', { class: 'li', style: 'flex-wrap:wrap' },
           h('span', { style: 'flex:1 1 55%' }, p.name, p.sample ? h('span', { class: 'tag' }, 'နမူနာ') : '', h('br'), h('small', {}, p.cat + ' · ' + p.unit), h('br'), badge),
-          h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, ...((p.gas || p.o2 === 'refill') ? [] : [buy, cnt, ret]), ...(p.gas ? [] : [un_]), dl_)
+          h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, ...((p.gas || p.o2 === 'refill' || p.medianRole === 'filled') ? [] : [buy]), ...((p.gas || p.o2 === 'refill') ? [] : [cnt]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [ret]), ...(p.gas || p.medianRole ? [] : [un_]), ...(p.medianRole === 'shell' ? [h('button', { class: 'n', onclick: editMedianShellPrice }, 'ဗူးခွံဝယ်ဈေးပြင်')] : []), dl_)
         );
       };
 
@@ -2527,7 +2676,7 @@
       app.append(
         h('div', { class: 'msg e', style: 'background:#FFF3E8;color:#9A4308' }, 'ပစ္စည်းတစ်ခုချင်းမှာ "ရေတွက်" နှိပ်ပြီး စတင်လက်ကျန် ထည့်ပါ။ "ဝယ်" နှိပ်ရင် ဝယ်ဈေး၊ ရောင်းဈေးနဲ့ ငွေထွက်စာရင်း (သို့မဟုတ် အကြွေးဝယ်) ပါ တစ်ခါတည်း မှတ်ပေးပါတယ်။'),
         h('div', { class: 'card' }, h('b', {}, 'ပစ္စည်းအသစ်'), nn, h('div', { class: 'row' }, nc, nu), addBtn),
-        msg, fix,
+        msg, fix, medianPanel,
         h('h2', {}, 'ပစ္စည်းစာရင်း (' + products.length + ')'), sumEl, q, box
       );
       draw();
@@ -3232,7 +3381,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s55-dev (quick paid sale + invoice-first action)';
+    const APP_VER = 'v24-s57-dev (Median empty-shell inventory + bottle-fill conversion)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3791,10 +3940,11 @@
     const dkey = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
     const dbounds = k => { const [y, m, d] = k.split('-').map(Number); return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime() - 1]; };
     const exps = () => cf.filter(e => e.type === 'exp' && !e.voided);
+    const invBuys = () => cf.filter(e => e.type === 'invbuy' && !e.voided);
     const tm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
     function flows(m, a, b) {
-      let i = 0, o = 0, lin = 0, lout = 0, trin = 0, trout = 0, gref = 0, depIn = 0, depOut = 0, rentIn = 0;
+      let i = 0, o = 0, lin = 0, lout = 0, trin = 0, trout = 0, gref = 0, depIn = 0, depOut = 0, rentIn = 0, inventoryOut = 0;
       sales.forEach(s => {
         if (s.voided || isDropoffSale(s)) return;
         const t = partTime(s);
@@ -3805,6 +3955,7 @@
       }));
       pays.forEach(x => { if (x.method === m && x.at >= a && x.at <= b) i += x.amount; });
       exps().forEach(e => { if (e.m === m && e.at >= a && e.at <= b) o += e.amt; });
+      invBuys().forEach(e => { if (e.m === m && e.at >= a && e.at <= b) { o += Number(e.amt) || 0; inventoryOut += Number(e.amt) || 0; } });
       cf.filter(e => e.type === 'cyl_comp' && !e.voided && e.kind === 'pay').forEach(e => { if (e.m === m && e.at >= a && e.at <= b) i += e.amt; });
       cf.filter(e => e.type === 'fac_refund' && !e.voided).forEach(e => { if (e.m === m && e.at >= a && e.at <= b) i += e.amt; });
       cf.filter(e => e.type === 'loan' && !e.voided).forEach(e => {
@@ -3834,7 +3985,7 @@
         if (e.to === m && e.at >= a && e.at <= b) { i += e.amt; trin += e.amt; }
         if (e.from === m && e.at >= a && e.at <= b) { o += e.amt; trout += e.amt; }
       });
-      return { i, o, lin, lout, trin, trout, gref, depIn, depOut, rentIn };
+      return { i, o, lin, lout, trin, trout, gref, depIn, depOut, rentIn, inventoryOut };
     }
 
     function opening(m, k) {
@@ -4122,7 +4273,8 @@
                   class: 'n',
                   style: 'border-color:var(--ok);color:var(--ok);font-weight:700;padding:4px 9px;font-size:12.5px',
                   onclick: async () => {
-                    const ch = await uiPrompt(item.title + ' (' + money(item.amt) + ') ကို ဘာနဲ့ ပြန်ဆပ်မလဲ (အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)?\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
+                    const payText = item.raw && item.raw.isInventoryAsset ? ' (Inventory ငွေထွက်စာရင်းထဲသာ ဝင်ပါမည်၊ P&L စရိတ်မဟုတ်ပါ)' : ' (အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)';
+                    const ch = await uiPrompt(item.title + ' (' + money(item.amt) + ') ကို ဘာနဲ့ ပြန်ဆပ်မလဲ' + payText + '?\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
                     const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
                     if (!pm) return;
                     const now = Date.now();
@@ -4133,15 +4285,15 @@
                       await run([storeName, 'cf'], 'readwrite', t => {
                         t.objectStore(storeName).put({ ...item.raw, paid: true, paidAt: now, paidMethod: pm });
                         t.objectStore('cf').add({
-                          id: uuid(), at: now, type: 'exp',
-                          desc: 'အကြွေးပြန်ဆပ် (' + item.title + ')',
-                          cat: 'factory', amt: item.amt, m: pm,
+                          id: uuid(), at: now, type: item.raw && item.raw.isInventoryAsset ? 'invbuy' : 'exp',
+                          desc: (item.raw && item.raw.isInventoryAsset ? 'Inventory အကြွေးပြန်ဆပ် (' : 'အကြွေးပြန်ဆပ် (') + item.title + ')',
+                          ...(item.raw && item.raw.isInventoryAsset ? {} : { cat: 'factory' }), amt: item.amt, m: pm,
                           ...(item.kind === 'gas' ? { linkedGasEvId: item.id } : { linkedStkId: item.id })
                         });
                       });
                       await reload();
                       viewExp(dv, 1);
-                      note(msg, 'အကြွေး ' + money(item.amt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီး အသုံးစရိတ်စာရင်းထဲ မှတ်ပြီးပါပြီ။', 1);
+                      note(msg, 'အကြွေး ' + money(item.amt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီး ' + (item.raw && item.raw.isInventoryAsset ? 'Inventory ငွေထွက်အဖြစ်သာ' : 'အသုံးစရိတ်အဖြစ်') + ' မှတ်ပြီးပါပြီ။', 1);
                     } catch (err) {
                       note(msg, 'မသိမ်းနိုင်ပါ: ' + (err && err.message || err));
                     }
@@ -4442,6 +4594,8 @@
       cf.filter(e => e.type === 'fac_refund' && !e.voided && e.at >= a && e.at <= b).forEach(e => { if (e.m in facRefByM) facRefByM[e.m] += e.amt; });
       const ed = exps().filter(e => e.at >= a && e.at <= b).sort((x, y) => x.at - y.at), ec = {}, om = { cash: 0, kpay: 0, wave: 0, aya: 0 };
       ed.forEach(e => { ec[e.cat] = (ec[e.cat] || 0) + e.amt; om[e.m] += e.amt; });
+      const invd = invBuys().filter(e => e.at >= a && e.at <= b).sort((x, y) => x.at - y.at), invOutByM = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+      invd.forEach(e => { if (e.m in invOutByM) invOutByM[e.m] += Number(e.amt) || 0; });
 
       const loanInByM = { cash: 0, kpay: 0, wave: 0, aya: 0 }, loanOutByM = { cash: 0, kpay: 0, wave: 0, aya: 0 };
       cf.filter(e => e.type === 'loan' && !e.voided).forEach(e => {
@@ -4521,11 +4675,11 @@
         const ops = MTH.map(m => opening(m, k)), sumOp = ops.reduce((x, o) => x + (o || 0), 0), unset = ops.filter(o => o === null).length;
         const sIn = MTH.reduce((x, m) => x + pin[m], 0), cIn = MTH.reduce((x, m) => x + col[m] + compInByM[m] + facRefByM[m], 0), lIn = MTH.reduce((x, m) => x + loanInByM[m], 0);
         const dIn = MTH.reduce((x, m) => x + depInByM[m], 0), rIn = MTH.reduce((x, m) => x + rentInByM[m], 0);
-        const oOut = MTH.reduce((x, m) => x + om[m], 0), lOut = MTH.reduce((x, m) => x + loanOutByM[m], 0), gOut = MTH.reduce((x, m) => x + gasRefByM[m], 0), dOut = MTH.reduce((x, m) => x + depOutByM[m], 0);
-        const clo = sumOp + sIn + cIn + lIn + dIn + rIn - oOut - lOut - gOut - dOut + walletCashEnd;
+        const oOut = MTH.reduce((x, m) => x + om[m], 0), invOut = MTH.reduce((x, m) => x + invOutByM[m], 0), lOut = MTH.reduce((x, m) => x + loanOutByM[m], 0), gOut = MTH.reduce((x, m) => x + gasRefByM[m], 0), dOut = MTH.reduce((x, m) => x + depOutByM[m], 0);
+        const clo = sumOp + sIn + cIn + lIn + dIn + rIn - oOut - invOut - lOut - gOut - dOut + walletCashEnd;
 
         const card = (m, i) => {
-          const op = ops[i], ex = op === null ? null : op + pin[m] + col[m] + compInByM[m] + facRefByM[m] + loanInByM[m] + depInByM[m] + rentInByM[m] + xferInByM[m] - om[m] - loanOutByM[m] - gasRefByM[m] - depOutByM[m] - xferOutByM[m];
+          const op = ops[i], ex = op === null ? null : op + pin[m] + col[m] + compInByM[m] + facRefByM[m] + loanInByM[m] + depInByM[m] + rentInByM[m] + xferInByM[m] - om[m] - invOutByM[m] - loanOutByM[m] - gasRefByM[m] - depOutByM[m] - xferOutByM[m];
           const cl = cf.filter(e => e.type === 'bal' && e.kind === 'close' && e.method === m && e.date === k).sort((x, y) => y.at - x.at)[0];
           const ia = h('input', { type: 'number', inputmode: 'numeric', placeholder: op === null ? 'စတင်လက်ကျန် (ကိုယ်တိုင်ရေထား)' : 'ရေတွက်ထားတဲ့ ငွေ' });
           const go = async (rec, q) => { if (!(await uiConfirm(q))) return; try { await add('cf', { id: uuid(), at: Date.now(), type: 'bal', date: k, method: m, ...rec }); await reload(); viewReport(k); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); } };
@@ -4544,6 +4698,7 @@
               loanInByM[m] > 0 ? row('+ ယာယီချေးငွေ (အဝင်)', money(loanInByM[m]), 'var(--navy)') : '',
               xferInByM[m] > 0 ? row('+ ငွေလွှဲလက်ခံ (အဝင်)', money(xferInByM[m]), 'var(--ok)') : '',
               row('− အသုံးစရိတ်', money(om[m])),
+              invOutByM[m] > 0 ? row('− Inventory ဝယ်ယူမှု (P&L စရိတ်မဟုတ်)', money(invOutByM[m]), 'var(--red)') : '',
               depOutByM[m] > 0 ? row('− O2 စဘော် ပြန်အမ်းငွေ', money(depOutByM[m]), 'var(--red)') : '',
               gasRefByM[m] > 0 ? row('− Gas ပြန်အမ်းငွေ', money(gasRefByM[m]), 'var(--red)') : '',
               loanOutByM[m] > 0 ? row('− ချေးငွေပြန်ဆပ် (အထွက်)', money(loanOutByM[m]), 'var(--red)') : '',
@@ -4567,6 +4722,7 @@
             rIn > 0 ? row('+ O2 အိုးငှားခ ထပ်ဆောင်းရငွေ', money(rIn), 'var(--ok)') : '',
             lIn > 0 ? row('+ ယာယီချေးငွေ (အဝင်)', money(lIn), 'var(--navy)') : '',
             row('− အသုံးစရိတ်', money(oOut)),
+            invOut > 0 ? row('− Inventory ဝယ်ယူမှု (P&L စရိတ်မဟုတ်)', money(invOut), 'var(--red)') : '',
             dOut > 0 ? row('− O2 စဘော် ပြန်အမ်းငွေ', money(dOut), 'var(--red)') : '',
             gOut > 0 ? row('− Gas ပြန်အမ်းငွေ', money(gOut), 'var(--red)') : '',
             lOut > 0 ? row('− ချေးငွေပြန်ဆပ် (အထွက်)', money(lOut), 'var(--red)') : '',
@@ -4578,6 +4734,7 @@
       } else if (repTab === 3) {
         body = [
           h('div', { class: 'card' }, h('b', {}, 'ဒီနေ့ စရိတ်'), ...(ed.length ? ed.map(e => h('div', { class: 'li' }, h('span', {}, tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (ECAT[e.cat] || e.cat) + ' · ' + PAY[e.m])), h('b', {}, money(e.amt)))) : [h('small', {}, 'စရိတ် မရှိပါ။')]), h('div', { class: 'li' }, h('b', {}, 'စုစုပေါင်း'), h('b', {}, money(ed.reduce((x, e) => x + e.amt, 0))))),
+          invd.length ? h('div', { class: 'card' }, h('b', {}, 'Inventory ဝယ်ယူမှု (ငွေထွက် — P&L စရိတ်မဟုတ်)'), ...invd.map(e => h('div', { class: 'li' }, h('span', {}, tm(e.at) + ' · ' + (e.desc || 'ပစ္စည်း Inventory ဝယ်ယူမှု') + h('br'), h('small', {}, PAY[e.m] || e.m)), h('b', {}, money(e.amt)))), h('div', { class: 'li' }, h('b', {}, 'စုစုပေါင်း'), h('b', {}, money(invd.reduce((x,e)=>x+(Number(e.amt)||0),0))))) : '',
           Object.keys(ec).length ? h('div', { class: 'card' }, h('b', {}, 'အမျိုးအစားအလိုက်'), ...Object.keys(ECAT).filter(c => ec[c]).map(c => row(ECAT[c], money(ec[c])))) : ''
         ];
       } else if (repTab === 4) {
@@ -4589,7 +4746,7 @@
         ];
       } else if (repTab === 5) {
         const ops = MTH.map(m => opening(m, k));
-        const expCash = MTH.map((m, i) => ops[i] === null ? 0 : ops[i] + pin[m] + col[m] + compInByM[m] + facRefByM[m] + loanInByM[m] + depInByM[m] + rentInByM[m] + xferInByM[m] - om[m] - loanOutByM[m] - gasRefByM[m] - depOutByM[m] - xferOutByM[m]);
+        const expCash = MTH.map((m, i) => ops[i] === null ? 0 : ops[i] + pin[m] + col[m] + compInByM[m] + facRefByM[m] + loanInByM[m] + depInByM[m] + rentInByM[m] + xferInByM[m] - om[m] - invOutByM[m] - loanOutByM[m] - gasRefByM[m] - depOutByM[m] - xferOutByM[m]);
         const totCashBook = expCash.reduce((x, y) => x + y, 0);
         const cashInputs = MTH.map((m, i) => h('input', { type: 'number', inputmode: 'numeric', placeholder: PAY[m] + ' မြေပြင်လက်ကျန်', value: Math.round(expCash[i]) }));
         const accountDiffLabels = MTH.map((m,i)=>h('small',{},'Actual: '+money(Math.round(expCash[i]))+' · Difference: '+money(0)));
