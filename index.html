@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s57-dev</title>
+  <title>AUNG Gas Solutions POS v24-s59-dev</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3381,7 +3381,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s57-dev (Median empty-shell inventory + bottle-fill conversion)';
+    const APP_VER = 'v24-s59-dev (Median inventory cash-outflow display fix)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3939,8 +3939,18 @@
     const accountLabel = k => ACCOUNT_LABEL[k] || PAY[k] || k;
     const dkey = t => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
     const dbounds = k => { const [y, m, d] = k.split('-').map(Number); return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime() - 1]; };
-    const exps = () => cf.filter(e => e.type === 'exp' && !e.voided);
-    const invBuys = () => cf.filter(e => e.type === 'invbuy' && !e.voided);
+    // Legacy paid inventory purchases were sometimes stored as cf.type='exp'
+    // and linked to a stk.type='buy' row. Treat those as inventory cash outflows,
+    // not operating expenses. Keep the original cf row unchanged and dedupe by linkedStkId.
+    const isLegacyInventoryPurchase = e => !!(e && e.type === 'exp' && !e.voided && e.linkedStkId &&
+      stk.some(x => x.id === e.linkedStkId && x.type === 'buy' && !x.voided));
+    const exps = () => cf.filter(e => e.type === 'exp' && !e.voided && !isLegacyInventoryPurchase(e));
+    const invBuys = () => {
+      const rows = cf.filter(e => e.type === 'invbuy' && !e.voided);
+      const linked = new Set(rows.map(e => e.linkedStkId).filter(Boolean));
+      const legacy = cf.filter(isLegacyInventoryPurchase).filter(e => !linked.has(e.linkedStkId));
+      return rows.concat(legacy);
+    };
     const tm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
     function flows(m, a, b) {
@@ -4324,7 +4334,7 @@
 
         const t0 = dbounds(dkey(Date.now()))[0], td = exps().filter(e => e.at >= t0), bc = {};
         td.forEach(e => { bc[e.cat] = (bc[e.cat] || 0) + e.amt; });
-        const all_ = cf.filter(e => e.type === 'exp').sort((a, b) => b.at - a.at).slice(0, 25);
+        const all_ = cf.filter(e => e.type === 'exp' && !isLegacyInventoryPurchase(e)).sort((a, b) => b.at - a.at).slice(0, 25);
 
         app.append(
           tabs,
