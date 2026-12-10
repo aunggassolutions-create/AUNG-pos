@@ -4732,10 +4732,18 @@
           ...MTH.map(card)
         ];
       } else if (repTab === 3) {
+        const todayExpenseTotal = ed.reduce((x, e) => x + (Number(e.amt) || 0), 0);
+        const todayInventoryOut = invd.reduce((x, e) => x + (Number(e.amt) || 0), 0);
         body = [
-          h('div', { class: 'card' }, h('b', {}, 'ဒီနေ့ စရိတ်'), ...(ed.length ? ed.map(e => h('div', { class: 'li' }, h('span', {}, tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (ECAT[e.cat] || e.cat) + ' · ' + PAY[e.m])), h('b', {}, money(e.amt)))) : [h('small', {}, 'စရိတ် မရှိပါ။')]), h('div', { class: 'li' }, h('b', {}, 'စုစုပေါင်း'), h('b', {}, money(ed.reduce((x, e) => x + e.amt, 0))))),
-          invd.length ? h('div', { class: 'card' }, h('b', {}, 'Inventory ဝယ်ယူမှု (ငွေထွက် — P&L စရိတ်မဟုတ်)'), ...invd.map(e => h('div', { class: 'li' }, h('span', {}, tm(e.at) + ' · ' + (e.desc || 'ပစ္စည်း Inventory ဝယ်ယူမှု') + h('br'), h('small', {}, PAY[e.m] || e.m)), h('b', {}, money(e.amt)))), h('div', { class: 'li' }, h('b', {}, 'စုစုပေါင်း'), h('b', {}, money(invd.reduce((x,e)=>x+(Number(e.amt)||0),0))))) : '',
-          Object.keys(ec).length ? h('div', { class: 'card' }, h('b', {}, 'အမျိုးအစားအလိုက်'), ...Object.keys(ECAT).filter(c => ec[c]).map(c => row(ECAT[c], money(ec[c])))) : ''
+          h('div', { class: 'card' },
+            h('b', {}, 'ဒီနေ့ စရိတ်နှင့် Inventory ဝယ်ယူမှု'),
+            h('div', { class: 'li' }, h('b', {}, 'လုပ်ငန်းအသုံးစရိတ် (P&L)'), h('b', {}, money(todayExpenseTotal))),
+            ...(ed.length ? ed.map(e => h('div', { class: 'li' }, h('span', {}, tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (ECAT[e.cat] || e.cat) + ' · ' + PAY[e.m])), h('b', {}, money(e.amt)))) : [h('small', {}, 'လုပ်ငန်းအသုံးစရိတ် မရှိပါ။')]),
+            invd.length ? h('div', { class: 'li', style: 'margin-top:8px;border-top:1px dashed var(--line);padding-top:8px' }, h('b', {}, 'Inventory ဝယ်ယူမှု (ငွေထွက် — P&L စရိတ်မဟုတ်)'), h('b', {}, money(todayInventoryOut))) : '',
+            ...(invd.length ? invd.map(e => h('div', { class: 'li' }, h('span', {}, tm(e.at) + ' · ' + (e.desc || 'ပစ္စည်း Inventory ဝယ်ယူမှု') + h('br'), h('small', {}, PAY[e.m] || e.m)), h('b', {}, money(e.amt)))) : []),
+            h('div', { class: 'li', style: 'border-top:2px solid var(--line);margin-top:8px;padding-top:8px' }, h('b', {}, 'စုစုပေါင်း ငွေထွက်'), h('b', {}, money(todayExpenseTotal + todayInventoryOut)))
+          ),
+          Object.keys(ec).length ? h('div', { class: 'card' }, h('b', {}, 'လုပ်ငန်းအသုံးစရိတ် အမျိုးအစားအလိုက်'), ...Object.keys(ECAT).filter(c => ec[c]).map(c => row(ECAT[c], money(ec[c])))) : ''
         ];
       } else if (repTab === 4) {
         const cs = sd.filter(s => creditOf(s) > 0), top = customers().filter(c => c.bal > 0.5).sort((x, y) => y.bal - x.bal).slice(0, 10);
