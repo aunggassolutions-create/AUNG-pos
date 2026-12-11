@@ -1119,9 +1119,10 @@
     const saleEffAt = s => (s.settledTodayAt || s.at);
     const partTime = s => s.paidAt || s.at;
     const partsOf = s => s.parts || [{ m: payOf(s), a: stotal(s) }];
+    const isCodSale = s => !!(s && (s.cod === true || (partsOf(s).some(x => x.m === 'pending') && !!s.delivBy)));
     const payLabel = s => {
       const P = partsOf(s);
-      return P.map(x => (PAY[x.m] || x.m) + (P.length > 1 ? ' ' + money(x.a) : '')).join(' + ');
+      return P.map(x => ((x.m === 'pending' && isCodSale(s)) ? 'COD' : (PAY[x.m] || x.m)) + (P.length > 1 ? ' ' + money(x.a) : '')).join(' + ');
     };
     const creditOf = s => partsOf(s).filter(x => x.m === 'credit').reduce((a, x) => a + x.a, 0);
     // Dropoff partial-return ledger: original sale lines remain immutable.
@@ -1513,14 +1514,15 @@
           await reload(); viewSale();
         } catch(e){bt.disabled=false;note(msg,'ငွေလက်ခံမှတ်တမ်း မသိမ်းနိုင်ပါ: '+(e&&e.message||e));}
       }},'ငွေလက်ခံမှု သိမ်းမည်');
+      const codCollection = isCodSale(s);
       app.append(cl,h('button',{class:'n',onclick:()=>viewSale()},'← နောက်သို့'),
-        h('div',{class:'card',style:'margin-top:8px'},h('b',{},'Invoice-first · နောက်မှငွေရှင်းရန်'),
+        h('div',{class:'card',style:'margin-top:8px'},h('b',{},codCollection ? 'COD ပို့ဆောင်မှု · ငွေလက်ခံရန်' : 'Invoice-first · နောက်မှငွေရှင်းရန်'),
           h('div',{},dkey(s.at)+' '+tm(s.at)+(s.cust?' · '+s.cust:'')),
           ...s.lines.map(l=>h('div',{class:'li'},h('span',{},l.name+' × '+l.qty+' '+l.unit),h('b',{},l.foc?'FOC':money(amt(l))))),
           h('div',{class:'tot'},'Invoice စုစုပေါင်း: '+money(total)),
           h('div',{},'ယခင်ရရှိငွေ: '+money(already)),h('div',{class:'tot'},'ကျန်ငွေ: '+money(due)),
           h('label',{},'ယခုလက်ခံမည့် ပမာဏ'),amount,h('label',{},'ငွေလက်ခံနည်းလမ်း'),pay,split,cust,bt,
-          h('small',{},'မူရင်း Invoice ကို မပြင်ပါ။ ငွေလက်ခံမှုတိုင်းကို သီးခြား append-only history အဖြစ် သိမ်းပြီး Paid / Partial / Unpaid အခြေအနေကို အလိုအလျောက်တွက်ပါမည်။')),
+          h('small',{},codCollection ? 'ပို့ဆောင်ပြီး COD ငွေကို လက်ခံမှတ်တမ်းတင်ပါမည်။ မူရင်းအရောင်းကို ထပ်မတွက်ပါ။' : 'မူရင်း Invoice ကို မပြင်ပါ။ ငွေလက်ခံမှုတိုင်းကို သီးခြားမှတ်တမ်းတင်ပြီး Paid / Partial / Unpaid အခြေအနေကို အလိုအလျောက်တွက်ပါမည်။')),
         hist.length?h('div',{class:'card'},h('b',{},'ငွေလက်ခံမှုမှတ်တမ်း'),...hist):'',msg);
     }
 
@@ -1601,6 +1603,7 @@
         h('option', { value: 'kpay' }, 'KPay'),
         h('option', { value: 'wave' }, 'Wave Pay'),
         h('option', { value: 'aya' }, 'AYA Pay'),
+        h('option', { value: 'pending' }, 'COD (ပို့ဆောင်ချိန် ငွေလက်ခံမည်)'),
         h('option', { value: 'split' }, 'ခွဲရှင်း (၂ မျိုး)'),
         h('option', { value: 'credit' }, 'အကြွေးရောင်း (Customer အကြွေးစာရင်းထဲ တန်းဝင်မည်)'),
         h('option', { value: 'dropoff' }, 'ထားခဲ့ဗူး/အိုး — လာယူချိန်မှ ရောင်းချမည်')
@@ -1635,11 +1638,15 @@
           pHint.style.display = 'block';
           pHint.textContent = 'ဖောက်သည်စာရင်းနှင့် ငွေစာရင်းထဲ မဝင်စေဘဲ အမှတ်အသားနဲ့ သီးသန့်မှတ်ပါမယ်။ လာယူငွေရှင်းမှ အဲဒီနေ့ ရောင်းချမှုထဲ ဝင်ပါမယ်။';
           cust.placeholder = 'Customer Name (မထည့်လည်းရ)';
+        } else if (pay.value === 'pending') {
+          pHint.style.display = 'block';
+          pHint.textContent = 'COD အရောင်းဖြစ်ပါသည်။ ပို့ဆောင်ပြီး ငွေလက်ခံသည့်အခါ COD ငွေကောက်ခံမှုအဖြစ် မှတ်တမ်းတင်ပါမည်။';
+          cust.placeholder = 'Customer Name (မထည့်လည်းရ)';
         } else {
           pHint.style.display = 'none';
           cust.placeholder = 'Customer Name (မထည့်လည်းရ)';
         }
-        riderBox.style.display = isDropoff ? 'none' : 'block';
+        riderBox.style.display = pay.value === 'pending' ? 'block' : 'none';
         tagIn.style.display = isDropoff ? 'block' : 'none';
         cust.style.display = isDropoff ? 'none' : 'block';
         wayInfo.style.color = orderGasViss >= 2 ? 'var(--ok)' : '#5A6B82';
@@ -1649,7 +1656,7 @@
         split.style.display = pay.value === 'split' ? 'block' : 'none';
         const tt = lines.reduce((x, l) => x + amt(l), 0), a = parseFloat(aA.value) || 0;
         bInfo.textContent = 'ကျန်ငွေ: ' + money(Math.max(tt - a, 0)) + (a > tt ? ' (ပမာဏ များနေပါတယ်)' : '');
-        invoiceFirst.style.display = (isDropoff || isCredit) ? 'none' : 'block';
+        invoiceFirst.style.display = (isDropoff || isCredit || pay.value === 'pending') ? 'none' : 'block';
       };
       pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
 
@@ -1732,7 +1739,8 @@
         const total = lines.reduce((s, l) => s + amt(l), 0), pm = invoiceFirstMode ? 'pending' : pay.value;
         const isLeadSale = lines.length > 0 && lines.every(l => l.isLeadShare);
         let c = pm === 'dropoff' ? '' : cust.value.trim(), tg = pm === 'dropoff' ? tagIn.value.trim() : '', newCust = false;
-        const rider = pm === 'dropoff' ? '' : riderIn.value.trim();
+        const isCod = pm === 'pending' && !invoiceFirstMode;
+        const rider = isCod ? riderIn.value.trim() : '';
         if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AYA / ကြွေး / ဘောင်ချာအရင်ထုတ်မယ် ကို သုံးပါ။');
         const weightedLines = lines.filter(l => (Number(l.cylinderWeight) || 0) > 0);
         const cylinderWeight = weightedLines.length === 1 ? weightedLines[0].cylinderWeight : null;
@@ -1783,10 +1791,10 @@
           }
           const orderGasViss = asg.reduce((a, l) => a + (Number(l.gasViss) || 0), 0);
           const wayRate = Number(cfg.delivWayRate) || 300;
-          const isQualifyingWay = pm !== 'dropoff' && !!rider && orderGasViss >= 2;
+          const isQualifyingWay = isCod && !!rider && orderGasViss >= 2;
           const sale = {
             id: saleId, at, hist, pay: parts.length > 1 ? 'split' : parts[0].m, parts,
-            cust: c || null, tag: tg || null, delivBy: rider || null,
+            cust: c || null, tag: tg || null, delivBy: rider || null, cod: isCod,
             cylinderWeight,
             lines: asg, total,
             ...(isLeadSale ? { lead: true } : {})
@@ -1874,6 +1882,8 @@
         const tEnd = t1.getTime() - 1;
         const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
         const col = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+        const codCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+        const invoiceCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const pin = { cash: 0, kpay: 0, wave: 0, aya: 0 };
 
         ok.forEach(s => {
@@ -1894,7 +1904,13 @@
         // Include receipts from older invoices in cash-in, but not in today's sales total.
         sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
           if (c.at < t0 || c.at > tEnd) return;
-          (c.parts || []).forEach(p => { if (p.m in col) col[p.m] += Number(p.a) || 0; });
+          (c.parts || []).forEach(p => {
+            if (!(p.m in col)) return;
+            const amount = Number(p.a) || 0;
+            col[p.m] += amount;
+            if (isCodSale(s)) codCol[p.m] += amount;
+            else invoiceCol[p.m] += amount;
+          });
         }));
         const focN = ok.reduce((a, s) => a + s.lines.filter(l => l.foc).length, 0);
         const actualTodaySales = by.cash + by.kpay + by.wave + by.aya + by.credit + by.pending;
@@ -1902,7 +1918,7 @@
 
         const row = k => h('div', { class: 'li' },
           h('span', {}, PAY[k]),
-          h('b', {}, money(pin[k]) + (col[k] ? ' + ကြွေးဆပ်ရငွေ ' + money(col[k]) : ''))
+          h('b', {}, money(pin[k]) + (codCol[k] ? ' + COD ကောက်ခံ ' + money(codCol[k]) : '') + (invoiceCol[k] ? ' + Invoice ငွေလက်ခံ ' + money(invoiceCol[k]) : ''))
         );
 
         today.replaceChildren(
@@ -3381,7 +3397,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s60-dev (COD collection balance fix + Median inventory cash-outflow display fix)';
+    const APP_VER = 'v24-s61-dev (COD payment option + conditional delivery rider + COD labels)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
