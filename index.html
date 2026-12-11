@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s59-dev</title>
+  <title>AUNG Gas Solutions POS v24-s60-dev</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3381,7 +3381,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s59-dev (Median inventory cash-outflow display fix)';
+    const APP_VER = 'v24-s60-dev (COD collection balance fix + Median inventory cash-outflow display fix)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3962,6 +3962,13 @@
       });
       sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
         if (r.at >= a && r.at <= b) (r.parts || []).forEach(x => { if (x.m === m) i += Number(x.a) || 0; });
+      }));
+      // Pending/COD receipts are real cash-flow inflows on the collection date.
+      // Keep them separate from the original pending invoice so they are not double-counted.
+      sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
+        if (c.at >= a && c.at <= b) (c.parts || []).forEach(x => {
+          if (x.m === m) i += Number(x.a) || 0;
+        });
       }));
       pays.forEach(x => { if (x.method === m && x.at >= a && x.at <= b) i += x.amount; });
       exps().forEach(e => { if (e.m === m && e.at >= a && e.at <= b) o += e.amt; });
