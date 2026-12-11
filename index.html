@@ -1882,6 +1882,7 @@
         const tEnd = t1.getTime() - 1;
         const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
         const col = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+        const debtCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const codCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const invoiceCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const pin = { cash: 0, kpay: 0, wave: 0, aya: 0 };
@@ -1899,7 +1900,14 @@
           }
         });
 
-        pays.filter(x => x.at >= t0 && x.at <= tEnd).forEach(x => { if (x.method in col) col[x.method] += Number(x.amount) || 0; });
+        // Customer debt repayments are cash-in, not today's sales revenue.
+        pays.filter(x => !x.voided && x.at >= t0 && x.at <= tEnd).forEach(x => {
+          if (x.method in col) {
+            const amount = Number(x.amount) || 0;
+            col[x.method] += amount;
+            debtCol[x.method] += amount;
+          }
+        });
         // Pending invoice collection events are stored on sales.collections, not in pays.
         // Include receipts from older invoices in cash-in, but not in today's sales total.
         sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
@@ -1918,7 +1926,7 @@
 
         const row = k => h('div', { class: 'li' },
           h('span', {}, PAY[k]),
-          h('b', {}, money(pin[k]) + (codCol[k] ? ' + COD ကောက်ခံ ' + money(codCol[k]) : '') + (invoiceCol[k] ? ' + Invoice ငွေလက်ခံ ' + money(invoiceCol[k]) : ''))
+          h('b', {}, money(pin[k]) + (debtCol[k] ? ' + အကြွေးဆပ်ငွေ ' + money(debtCol[k]) : '') + (codCol[k] ? ' + COD ကောက်ခံ ' + money(codCol[k]) : '') + (invoiceCol[k] ? ' + Invoice ငွေလက်ခံ ' + money(invoiceCol[k]) : ''))
         );
 
         today.replaceChildren(
