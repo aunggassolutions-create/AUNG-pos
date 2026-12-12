@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev5</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev6</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -827,6 +827,13 @@
     };
     const payOf = s => s.pay || 'cash';
     const amt = l => l.foc ? 0 : l.qty * l.price;
+    // v24-s67-dev6: remaining unpaid amount of a credit / split purchase (gasEv or stk record).
+    // split purchases keep only the credit remainder in credAmt; later repayments are listed in payments[].
+    const payLeftOf = (e, tot) => {
+      const base = e.payCh === 'split' ? (Number(e.credAmt) || 0) : tot;
+      const paidSoFar = (e.payments || []).reduce((a, p) => a + (Number(p.a) || 0), 0);
+      return Math.max(0, base - paidSoFar);
+    };
     const discOf = s => Math.max(0, Number(s && s.disc) || 0);
     const grossOf = s => s.lines.reduce((a, l) => a + amt(l), 0);
     const stotal = s => Math.max(0, grossOf(s) - discOf(s));
@@ -2693,16 +2700,40 @@
             if (!(q_ > 0)) return;
             const c = parseFloat(await uiPrompt('တစ် ' + p.unit + ' ချင်း ဝယ်ဈေး (ကျပ်)', p.buyPrice || '', 'number'));
             const sp = parseFloat(await uiPrompt('တစ် ' + p.unit + ' ချင်း ရောင်းဈေး သတ်မှတ်မည် (မထည့်ရင် ဗလာထား)', p.sellPrice || '', 'number'));
-            const payChoice = await uiPrompt('ငွေပေးချေမှု ရွေးပါ (နံပါတ်ရိုက်ပါ — ငွေစာရင်းထဲကပါ တစ်ခါတည်း နှုတ်ပေးပါမယ်)\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay\n5 = အကြွေးဝယ် (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)', '1', 'number');
+            const payChoice = await uiPrompt('ငွေပေးချေမှု ရွေးပါ (နံပါတ်ရိုက်ပါ — ငွေစာရင်းထဲကပါ တစ်ခါတည်း နှုတ်ပေးပါမယ်)\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay\n5 = အကြွေးဝယ် (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)\n6 = ခွဲရှင်း (ငွေသား/KPay … + ကြွေးကျန်)', '1', 'number');
             if (payChoice === null) return;
             const chTrim = String(payChoice || '').trim();
             const payM = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[chTrim] || null;
-            const isCreditBuy = chTrim === '5' || !payM;
+            const isCreditBuy = chTrim === '5' || (!payM && chTrim !== '6');
             const totCost = (!isNaN(c) && c > 0) ? q_ * c : 0;
+            // v24-s67-dev6: split payment (choice 6): up to 2 paid parts, remainder stays as credit
+            let splitParts = null, splitCred = 0;
+            if (chTrim === '6') {
+              if (p.leadShare) return note(msg, leadCfg.title + ' ပစ္စည်းမှာ ခွဲရှင်း မသုံးရသေးပါ။');
+              if (!(totCost > 0)) return note(msg, 'ခွဲရှင်းဖို့ ဝယ်ဈေး ထည့်ပါ။');
+              const MM = { '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' };
+              splitParts = [];
+              let remain = totCost;
+              for (let n = 1; n <= 2 && remain > 0.5; n++) {
+                const mc = await uiPrompt('ခွဲရှင်း — ' + n + ' ခုမြောက် ငွေပေးနည်းလမ်း (ကျန်ငွေ ' + money(remain) + ')\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay\n(မလိုတော့ရင် ဗလာထားပြီး OK — ကျန်ငွေက ကြွေးဖြစ်မယ်)', '', 'number');
+                if (mc === null) return;
+                const mk = MM[String(mc || '').trim()];
+                if (!mk) break;
+                const av = parseFloat(await uiPrompt(PAY[mk] + ' နဲ့ ပေးမယ့်ပမာဏ (ကျန်ငွေ ' + money(remain) + ')', String(Math.round(remain)), 'number'));
+                if (isNaN(av) || av <= 0 || av > remain + 0.5) return note(msg, 'ပမာဏ မမှန်ပါ။ အစကနေ ပြန်လုပ်ပါ။');
+                const use = Math.min(av, remain);
+                splitParts.push({ m: mk, a: use });
+                remain -= use;
+              }
+              splitCred = Math.max(0, Math.round(remain * 100) / 100);
+              if (!splitParts.length) return note(msg, 'ခွဲရှင်း နည်းလမ်း မရွေးထားပါ။ အကုန်ကြွေးဆိုရင် 5 ကို ရွေးပါ။');
+            }
+            const splitTxt = splitParts ? splitParts.map(x => PAY[x.m] + ' ' + money(x.a)).join(' + ') + (splitCred > 0.5 ? ' + ကြွေးကျန် ' + money(splitCred) : '') : '';
+            const creditLeft = splitParts ? splitCred > 0.5 : isCreditBuy;
             const msgConfirm = p.name + ' ' + q_ + ' ' + p.unit + ' ဝယ်ယူတာ မှတ်မလား?' +
               (totCost > 0 ? '\nစုစုပေါင်း ဝယ်ငွေ: ' + money(totCost) : '') +
               ((!isNaN(sp) && sp > 0) ? '\nရောင်းဈေး: ' + money(sp) : '') +
-              (totCost > 0 && p.leadShare ? '\n(' + leadCfg.title + ' သီးသန့်စာရင်း — ဆိုင်စရိတ်ထဲ မထည့်ပါ)' : totCost > 0 ? (payM ? '\n(' + PAY[payM] + ' စရိတ်စာရင်းထဲ တစ်ခါတည်း နှုတ်မည်)' : '\n(အကြွေးဝယ် — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)') : '');
+              (totCost > 0 && p.leadShare ? '\n(' + leadCfg.title + ' သီးသန့်စာရင်း — ဆိုင်စရိတ်ထဲ မထည့်ပါ)' : totCost > 0 ? (splitParts ? '\n(ခွဲရှင်း: ' + splitTxt + ')' : payM ? '\n(' + PAY[payM] + ' စရိတ်စာရင်းထဲ တစ်ခါတည်း နှုတ်မည်)' : '\n(အကြွေးဝယ် — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)') : '');
             if (!(await uiConfirm(msgConfirm))) return;
 
             const now = Date.now();
@@ -2710,19 +2741,22 @@
               t.objectStore('stk').add({
                 id: uuid(), at: now, pid: p.id, name: p.name, type: 'buy', qty: q_,
                 cost: isNaN(c) ? null : c, totalCost: totCost,
-                payCh: payM || 'credit', paid: !isCreditBuy || totCost <= 0 || !!p.leadShare
+                payCh: splitParts ? 'split' : (payM || 'credit'), paid: !creditLeft || totCost <= 0 || !!p.leadShare,
+                ...(splitParts ? { payParts: splitParts, credAmt: splitCred } : {})
               });
               const upd = { ...p };
               if (!isNaN(c) && c >= 0) upd.buyPrice = c;
               if (!isNaN(sp) && sp >= 0) upd.sellPrice = sp;
               t.objectStore('products').put(upd);
-              if (payM && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && !p.leadShare) {
+              if (splitParts && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && !p.leadShare) {
+                splitParts.forEach(x => t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_ + ' (ခွဲရှင်း)', cat: 'factory', amt: x.a, m: x.m }));
+              } else if (payM && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && !p.leadShare) {
                 t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_, cat: 'factory', amt: totCost, m: payM });
               }
             });
             await reload();
             draw();
-            note(msg, p.name + ' ဝယ်ယူမှု သိမ်းပြီးပါပြီ' + (totCost > 0 ? (payM ? ' (' + PAY[payM] + ' စရိတ်ထဲပါ မှတ်ပြီး)' : ' (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်ပြီး)') : '') + '။', 1);
+            note(msg, p.name + ' ဝယ်ယူမှု သိမ်းပြီးပါပြီ' + (totCost > 0 ? (splitParts ? ' (ခွဲရှင်း: ' + splitTxt + ')' : payM ? ' (' + PAY[payM] + ' စရိတ်ထဲပါ မှတ်ပြီး)' : ' (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်ပြီး)') : '') + '။', 1);
           }
         }, p.medianRole === 'shell' ? 'ဗူးခွံဝယ်' : 'ဝယ်');
 
@@ -3308,23 +3342,60 @@
         h('option', { value: 'kpay' }, 'KPay — အသုံးစရိတ်ထဲ တန်းဝင်မည်'),
         h('option', { value: 'wave' }, 'Wave Pay — အသုံးစရိတ်ထဲ တန်းဝင်မည်'),
         h('option', { value: 'aya' }, 'AyA Pay — အသုံးစရိတ်ထဲ တန်းဝင်မည်'),
+        h('option', { value: 'split' }, 'ခွဲရှင်း (ငွေသား/KPay … + ကြွေးကျန်)'),
         h('option', { value: 'credit' }, 'အကြွေး / ငွေမချေရသေး (ပေးရန်ကျန် အကြွေးထဲ ဝင်မည်)')
       );
+      // v24-s67-dev6: split payment for Gas purchase: up to 2 paid parts, the rest stays as credit.
+      const SPL = [['cash', 'ငွေသား'], ['kpay', 'KPay'], ['wave', 'Wave Pay'], ['aya', 'AyA Pay']];
+      const m1Sel = h('select', {}, SPL.map(([v, t]) => h('option', { value: v }, t)));
+      const m2Sel = h('select', {}, SPL.map(([v, t]) => h('option', { value: v }, t)));
+      m2Sel.value = 'kpay';
+      const a1 = num('ပမာဏ ၁ (ကျပ်)'), a2 = num('ပမာဏ ၂ (ကျပ်)');
+      const splitInfo = h('div', { style: 'font-weight:700;margin-top:6px' });
+      const splitBox = h('div', { style: 'display:none;margin-top:8px;padding:8px;border:1px dashed var(--navy);border-radius:8px' },
+        h('small', {}, 'ခွဲရှင်း — ပေးမယ့်နည်းလမ်း ၂ ခုအထိ ထည့်ပါ၊ ကျန်ငွေက ကြွေးကျန် ဖြစ်မယ်။'),
+        h('div', { class: 'row', style: 'margin-top:6px' }, m1Sel, a1),
+        h('div', { class: 'row', style: 'margin-top:6px' }, m2Sel, a2),
+        splitInfo);
+      const refreshSplit = () => {
+        const on = payChSel.value === 'split';
+        splitBox.style.display = on ? 'block' : 'none';
+        if (!on) return;
+        const t = (parseInt(aq.value) || 0) * (parseFloat(ac.value) || 0);
+        const p = (parseFloat(a1.value) || 0) + (parseFloat(a2.value) || 0);
+        const rest = t - p;
+        splitInfo.textContent = 'ကျသင့်ငွေ ' + money(t) + ' · ပေးမည့်ငွေ ' + money(p) + ' · ' + (rest >= -0.5 ? 'ကြွေးကျန် ' + money(Math.max(0, rest)) : '⚠️ ပေးငွေက ' + money(-rest) + ' ပိုနေတယ်');
+      };
+      [payChSel, aq, ac, a1, a2].forEach(el => { el.oninput = refreshSplit; el.onchange = refreshSplit; });
 
       const handleGasIntake = async (modeType) => {
         const q = parseInt(aq.value), c = parseFloat(ac.value), a_ = agSel.value, ch = payChSel.value;
         if (!(q > 0)) return note(msg, 'အရေအတွက် ထည့်ပါ။');
+        const isSplit = ch === 'split';
+        let splitParts = [], splitCred = 0;
+        if (isSplit) {
+          const preTot = q * ((!isNaN(c) && c >= 0) ? c : 0);
+          if (!(preTot > 0)) return note(msg, 'ခွဲရှင်းဖို့ တစ်လုံးဈေး ထည့်ပါ။');
+          const p1 = parseFloat(a1.value) || 0, p2 = parseFloat(a2.value) || 0;
+          if (p1 < 0 || p2 < 0) return note(msg, 'ပမာဏ အနုတ် မရပါ။');
+          if (p1 + p2 > preTot + 0.5) return note(msg, 'ပေးငွေစုစုပေါင်းက ကျသင့်ငွေထက် များနေပါတယ်။');
+          if (p1 > 0) splitParts.push({ m: m1Sel.value, a: p1 });
+          if (p2 > 0) splitParts.push({ m: m2Sel.value, a: p2 });
+          splitCred = Math.max(0, Math.round((preTot - p1 - p2) * 100) / 100);
+          if (!splitParts.length) return note(msg, 'ပမာဏ ၁ ဒါမှမဟုတ် ၂ ထည့်ပါ။ အကုန်ကြွေးဆိုရင် "အကြွေး" ကို ရွေးပါ။');
+        }
         const av = parseFloat(await uiPrompt('အမှန်တကယ် ချိန်တွယ်ရရှိသည့် စုစုပေါင်း ပိဿာ (စံ ' + r2(q * AGENTS[a_].viss) + ' viss)', r2(q * AGENTS[a_].viss), 'number'));
         if (isNaN(av) || av <= 0) return;
         const unitCost = (!isNaN(c) && c >= 0) ? c : 0;
         const totCost = q * unitCost;
         const now = Date.now();
         if (!(await guardMonthLock(now, msg))) return;
-        const isCredit = ch === 'credit' && totCost > 0;
+        const isCredit = (ch === 'credit' && totCost > 0) || (isSplit && splitCred > 0.5);
         const willExp = totCost > 0 && ch !== 'credit' && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE;
+        const splitTxt = splitParts.map(x => PAY[x.m] + ' ' + money(x.a)).join(' + ') + (splitCred > 0.5 ? ' + ကြွေးကျန် ' + money(splitCred) : '');
         const labelAction = modeType === 'recv' ? 'အပြည့်အိုး ' + q + ' လုံး (' + r2(av) + ' viss) ဝယ်ယူ/ရရှိ' : 'အိုးလဲ (အပြည့် +' + q + ' / အခွံ −' + q + ', ' + r2(av) + ' viss)';
         const confirmTxt = a_ + ' ဆီက ' + labelAction + ' မှတ်မလား?' +
-          (totCost > 0 ? '\nစုစုပေါင်း ကျသင့်ငွေ: ' + money(totCost) + (willExp ? '\n(' + PAY[ch] + ' အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)' : '\n(အကြွေး — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ဝင်ပါမည်)') : '\n(ကျသင့်ငွေ: 0 ကျပ်)');
+          (totCost > 0 ? '\nစုစုပေါင်း ကျသင့်ငွေ: ' + money(totCost) + (isSplit ? '\n(ခွဲရှင်း: ' + splitTxt + ')' : willExp ? '\n(' + PAY[ch] + ' အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)' : '\n(အကြွေး — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ဝင်ပါမည်)') : '\n(ကျသင့်ငွေ: 0 ကျပ်)');
         if (!(await uiConfirm(confirmTxt))) return;
 
         const gasEvId = uuid();
@@ -3332,9 +3403,16 @@
           t.objectStore('gasEv').add({
             id: gasEvId, at: now, type: modeType, qty: q, actualViss: av,
             cost: (!isNaN(c) && c >= 0) ? c : null, totalCost: totCost,
-            payCh: ch, paid: !isCredit, agent: a_
+            payCh: ch, paid: !isCredit, agent: a_,
+            ...(isSplit ? { payParts: splitParts, credAmt: splitCred } : {})
           });
-          if (willExp) {
+          if (willExp && isSplit) {
+            splitParts.forEach(x => t.objectStore('cf').add({
+              id: uuid(), at: now, type: 'exp',
+              desc: 'Gas ဝယ်ယူမှု: ' + a_ + ' × ' + q + ' လုံး (ခွဲရှင်း)',
+              cat: 'factory', amt: x.a, m: x.m, linkedGasEvId: gasEvId
+            }));
+          } else if (willExp) {
             t.objectStore('cf').add({
               id: uuid(), at: now, type: 'exp',
               desc: 'Gas ဝယ်ယူမှု: ' + a_ + ' × ' + q + ' လုံး',
@@ -3342,10 +3420,10 @@
             });
           }
         });
-        aq.value = ac.value = '';
+        aq.value = ac.value = a1.value = a2.value = '';
         await reload();
         viewGas();
-        note(msg, 'Gas အဝင် မှတ်ပြီးပါပြီ' + (willExp ? ' (' + PAY[ch] + ' စရိတ်ထဲပါ မှတ်ပြီး)' : isCredit ? ' (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်ပြီး)' : '') + '။', 1);
+        note(msg, 'Gas အဝင် မှတ်ပြီးပါပြီ' + (isSplit ? ' (ခွဲရှင်း: ' + splitTxt + ')' : willExp ? ' (' + PAY[ch] + ' စရိတ်ထဲပါ မှတ်ပြီး)' : isCredit ? ' (ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်ပြီး)' : '') + '။', 1);
       };
 
       const rb = h('button', { onclick: () => handleGasIntake('recv') }, 'အပြည့် ရရှိ');
@@ -3409,7 +3487,11 @@
 
       const hist = gasEv.filter(e => e.type !== 'gas_ob' && e.type !== 'gas_close').slice().sort((a, b) => b.at - a.at).slice(0, 25).map(e => {
         const totCost = e.totalCost !== undefined ? Number(e.totalCost) : ((Number(e.qty) || 0) * (Number(e.cost) || 0));
-        const isCredit = (e.type === 'recv' || e.type === 'eswap') && !e.ground && e.payCh === 'credit' && !e.paid && totCost > 0;
+        const gLeft = ((e.type === 'recv' || e.type === 'eswap') && !e.ground && (e.payCh === 'credit' || e.payCh === 'split') && !e.paid && totCost > 0) ? payLeftOf(e, totCost) : 0;
+        const isCredit = gLeft > 0.5;
+        const tagTxt = e.payCh === 'split'
+          ? 'ခွဲရှင်း ' + money(totCost) + (isCredit ? ' · ကြွေးကျန် ' + money(gLeft) : '')
+          : (isCredit ? 'အကြွေး ' + money(totCost) + (gLeft < totCost - 0.5 ? ' (ကျန် ' + money(gLeft) + ')' : '') : (((e.payCh && PAY[e.payCh]) ? PAY[e.payCh] + ' ' : '') + money(totCost)));
         const labelTxt = e.type === 'recv' ? (e.ground ? 'Ground Stock ညှိ ' : 'အပြည့်ရရှိ ') + e.qty + ' (' + e.agent + ')'
           : e.type === 'ret' ? 'အခွံပြန်ပေး ' + e.qty + ' (' + e.agent + ')'
           : e.type === 'eswap' ? 'အိုးလဲ ' + e.qty + ' (' + e.agent + ')'
@@ -3454,7 +3536,7 @@
         return h('div', { class: 'li', style: 'flex-wrap:wrap' },
           h('span', { style: 'flex:1 1 60%' },
             stamp(e.at) + ' · ' + labelTxt,
-            totCost > 0 ? h('span', { class: isCredit ? 'tag red' : 'tag ok' }, (isCredit ? 'အကြွေး ' : ((e.payCh && PAY[e.payCh]) ? PAY[e.payCh] + ' ' : '')) + money(totCost)) : ''
+            totCost > 0 ? h('span', { class: isCredit ? 'tag red' : 'tag ok' }, tagTxt) : ''
           ),
           h('span', { style: 'display:flex;align-items:center;gap:6px' },
             e.viss ? h('b', {}, (e.viss > 0 ? '+' : '') + r2(e.viss)) : '',
@@ -3491,7 +3573,7 @@
           h('small', {}, 'ကိုယ်စားလှယ် ရွေးပြီး အိုးအရေအတွက်နှင့် တစ်လုံးဈေး ထည့်ပါက အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်။'),
           agSel, quickInitBtn, copyOrderBtn,
           h('div', { class: 'row', style: 'margin-top:8px' }, aq, ac),
-          h('label', {}, 'ငွေပေးချေမှု Channel'), payChSel,
+          h('label', {}, 'ငွေပေးချေမှု Channel'), payChSel, splitBox,
           h('div', { class: 'row', style: 'margin-top:8px' }, rb, swb, tb)
         ),
         h('details', { class: 'card', open: true },
@@ -3512,7 +3594,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev5 (clearer cash account: fixed total, split expenses, safer count check)';
+    const APP_VER = 'v24-s67-dev6 (split payment for purchases + partial credit repayment)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4395,16 +4477,18 @@
         const unpaidPayables = [];
         gasEv.forEach(e => {
           const tot = e.totalCost !== undefined ? Number(e.totalCost) : ((Number(e.qty) || 0) * (Number(e.cost) || 0));
-          if ((e.type === 'recv' || e.type === 'eswap') && !e.ground && e.payCh === 'credit' && !e.paid && tot > 0) {
-            unpaidPayables.push({ kind: 'gas', id: e.id, at: e.at, title: 'Gas ဝယ်ယူမှု: ' + (e.agent || 'Gas') + ' × ' + e.qty + ' လုံး', amt: tot, raw: e });
+          if ((e.type === 'recv' || e.type === 'eswap') && !e.ground && (e.payCh === 'credit' || e.payCh === 'split') && !e.paid && tot > 0) {
+            const left = payLeftOf(e, tot);
+            if (left > 0.5) unpaidPayables.push({ kind: 'gas', id: e.id, at: e.at, title: 'Gas ဝယ်ယူမှု: ' + (e.agent || 'Gas') + ' × ' + e.qty + ' လုံး', amt: left, total: tot, raw: e });
           }
         });
         stk.forEach(e => {
           if (e.type === 'buy' && !e.voided && !e.paid) {
             const tot = e.totalCost !== undefined ? Number(e.totalCost) : ((Number(e.qty) || 0) * (Number(e.cost) || 0));
-            const isCreditStk = e.payCh === 'credit' || (!e.payCh && tot > 0 && !cf.some(x => !x.voided && x.type === 'exp' && Math.abs((x.at || 0) - (e.at || 0)) <= 2000 && x.amt === tot));
-            if (isCreditStk && tot > 0) {
-              unpaidPayables.push({ kind: 'stk', id: e.id, at: e.at, title: 'ပစ္စည်းဝယ်: ' + e.name + ' × ' + e.qty, amt: tot, raw: e });
+            const isCreditStk = e.payCh === 'credit' || e.payCh === 'split' || (!e.payCh && tot > 0 && !cf.some(x => !x.voided && x.type === 'exp' && Math.abs((x.at || 0) - (e.at || 0)) <= 2000 && x.amt === tot));
+            const left = payLeftOf(e, tot);
+            if (isCreditStk && tot > 0 && left > 0.5) {
+              unpaidPayables.push({ kind: 'stk', id: e.id, at: e.at, title: 'ပစ္စည်းဝယ်: ' + e.name + ' × ' + e.qty, amt: left, total: tot, raw: e });
             }
           }
         });
@@ -4418,33 +4502,39 @@
           ),
           unpaidPayables.length ? h('div', { style: 'margin-top:6px' },
             ...unpaidPayables.map(item => h('div', { class: 'li', style: 'flex-wrap:wrap' },
-              h('span', { style: 'flex:1 1 55%' }, h('b', {}, item.title), h('br'), h('small', {}, dkey(item.at) + ' ' + tm(item.at) + ' · ' + money(item.amt))),
+              h('span', { style: 'flex:1 1 55%' }, h('b', {}, item.title), h('br'), h('small', {}, dkey(item.at) + ' ' + tm(item.at) + ' · ' + money(item.amt) + (item.total > item.amt + 0.5 ? ' (ကျန်ငွေ · စုစုပေါင်း ' + money(item.total) + ')' : ''))),
               h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
                 h('button', {
                   class: 'n',
                   style: 'border-color:var(--ok);color:var(--ok);font-weight:700;padding:4px 9px;font-size:12.5px',
                   onclick: async () => {
                     const payText = item.raw && item.raw.isInventoryAsset ? ' (Inventory ငွေထွက်စာရင်းထဲသာ ဝင်ပါမည်၊ P&L စရိတ်မဟုတ်ပါ)' : ' (အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)';
-                    const ch = await uiPrompt(item.title + ' (' + money(item.amt) + ') ကို ဘာနဲ့ ပြန်ဆပ်မလဲ' + payText + '?\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
+                    const amtIn = parseFloat(await uiPrompt(item.title + '\nကျန်ငွေ ' + money(item.amt) + ' — ဘယ်လောက် ဆပ်မလဲ? (အကုန်ဆပ်ရင် ဒီအတိုင်းထားပါ)', String(Math.round(item.amt)), 'number'));
+                    if (isNaN(amtIn)) return;
+                    if (!(amtIn > 0) || amtIn > item.amt + 0.5) return note(msg, 'ဆပ်မယ့်ငွေက ၀ ထက်ကြီးပြီး ကျန်ငွေထက် မများရပါ။');
+                    const payAmt = Math.min(amtIn, item.amt);
+                    const ch = await uiPrompt(item.title + ' — ' + money(payAmt) + ' ကို ဘာနဲ့ ဆပ်မလဲ' + payText + '?\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
                     const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
                     if (!pm) return;
                     const now = Date.now();
                     if (!(await guardMonthLock(now, msg))) return;
-                    if (!(await uiConfirm(item.title + ' အကြွေး ' + money(item.amt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီးကြောင်း မှတ်မလား?'))) return;
+                    const leftAfter = item.amt - payAmt, full = leftAfter <= 0.5;
+                    if (!(await uiConfirm(item.title + ' အကြွေး ' + money(payAmt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီးကြောင်း မှတ်မလား?' + (full ? '' : '\n(ကျန်ငွေ ' + money(leftAfter) + ' ဆက်ကျန်မယ်)')))) return;
                     try {
                       const storeName = item.kind === 'gas' ? 'gasEv' : 'stk';
                       await run([storeName, 'cf'], 'readwrite', t => {
-                        t.objectStore(storeName).put({ ...item.raw, paid: true, paidAt: now, paidMethod: pm });
+                        // paidAt is also set on partial payments so Cloud Sync treats this record as the newer one
+                        t.objectStore(storeName).put({ ...item.raw, payments: [...(item.raw.payments || []), { at: now, m: pm, a: payAmt }], paidAt: now, ...(full ? { paid: true, paidMethod: pm } : {}) });
                         t.objectStore('cf').add({
                           id: uuid(), at: now, type: item.raw && item.raw.isInventoryAsset ? 'invbuy' : 'exp',
-                          desc: (item.raw && item.raw.isInventoryAsset ? 'Inventory အကြွေးပြန်ဆပ် (' : 'အကြွေးပြန်ဆပ် (') + item.title + ')',
-                          ...(item.raw && item.raw.isInventoryAsset ? {} : { cat: 'factory' }), amt: item.amt, m: pm,
+                          desc: (item.raw && item.raw.isInventoryAsset ? 'Inventory အကြွေးပြန်ဆပ် (' : 'အကြွေးပြန်ဆပ် (') + item.title + ')' + (full ? '' : ' — တစ်ပိုင်း'),
+                          ...(item.raw && item.raw.isInventoryAsset ? {} : { cat: 'factory' }), amt: payAmt, m: pm,
                           ...(item.kind === 'gas' ? { linkedGasEvId: item.id } : { linkedStkId: item.id })
                         });
                       });
                       await reload();
                       viewExp(dv, 1);
-                      note(msg, 'အကြွေး ' + money(item.amt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီး ' + (item.raw && item.raw.isInventoryAsset ? 'Inventory ငွေထွက်အဖြစ်သာ' : 'အသုံးစရိတ်အဖြစ်') + ' မှတ်ပြီးပါပြီ။', 1);
+                      note(msg, 'အကြွေး ' + money(payAmt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီး' + (full ? '' : ' · ကျန်ငွေ ' + money(leftAfter)) + ' ' + (item.raw && item.raw.isInventoryAsset ? 'Inventory ငွေထွက်အဖြစ်သာ' : 'အသုံးစရိတ်အဖြစ်') + ' မှတ်ပြီးပါပြီ။', 1);
                     } catch (err) {
                       note(msg, 'မသိမ်းနိုင်ပါ: ' + (err && err.message || err));
                     }
@@ -4456,10 +4546,15 @@
                   onclick: async () => {
                     if (!(await requireAdmin('အကြွေးဝယ်မှတ်တမ်း ဖျက်ခြင်း'))) return;
                     if (!(await guardMonthLock(item.at, msg))) return;
-                    if (!(await uiConfirm('ဒီအကြွေးဝယ်မှတ်တမ်း (' + item.title + ') ကို ဖျက်မလား?'))) return;
+                    if (!(await uiConfirm('ဒီအကြွေးဝယ်မှတ်တမ်း (' + item.title + ') ကို ဖျက်မလား?' + (cf.some(x => !x.voided && (x.linkedGasEvId === item.id || x.linkedStkId === item.id)) ? '\n(ဆပ်ပြီးသား အပိုင်းတွေကိုပါ တစ်ခါတည်း ပယ်ဖျက်မယ်)' : '')))) return;
                     try {
                       const storeName = item.kind === 'gas' ? 'gasEv' : 'stk';
-                      await put(storeName, { ...item.raw, voided: true, voidedAt: Date.now() });
+                      const vNow = Date.now();
+                      const linkedPaid = cf.filter(x => !x.voided && (x.linkedGasEvId === item.id || x.linkedStkId === item.id));
+                      await run([storeName, 'cf'], 'readwrite', t => {
+                        t.objectStore(storeName).put({ ...item.raw, voided: true, voidedAt: vNow });
+                        linkedPaid.forEach(x => t.objectStore('cf').put({ ...x, voided: true, voidedAt: vNow }));
+                      });
                       await reload();
                       viewExp(dv, 1);
                       note(msg, 'အကြွေးဝယ်မှတ်တမ်း ဖျက်ပြီး Stock ပြန်ညှိပြီးပါပြီ။', 1);
