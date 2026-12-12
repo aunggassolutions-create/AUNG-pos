@@ -1,12 +1,19 @@
-// AUNG Gas Solutions POS v24-s61-dev Service Worker
-// Development-only cache namespace. Production caches are never selected for deletion.
-const CACHE_PREFIX = 'aung-gas-pos-dev-';
-const CACHE_NAME = 'aung-gas-pos-dev-v24-s61';
+// AUNG Gas Solutions POS v24-s67-prod1 Service Worker
+// Production cache namespace. Development caches are never selected for deletion.
+const CACHE_PREFIX = 'aung-gas-pos-prod-';
+const CACHE_NAME = 'aung-gas-pos-prod-v24-s67-prod1';
 const APP_SHELL = ['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png','./logo.png'];
+const REQUIRED_SHELL = ['./','./index.html'];
+const OPTIONAL_SHELL = APP_SHELL.filter(p => !REQUIRED_SHELL.includes(p));
 self.addEventListener('install', event => {
   event.waitUntil((async()=>{
     const cache=await caches.open(CACHE_NAME);
-    await cache.addAll(APP_SHELL);
+    // Required app files must cache successfully. Optional branding/PWA assets
+    // must not prevent the production app from installing when not packaged.
+    await cache.addAll(REQUIRED_SHELL);
+    await Promise.all(OPTIONAL_SHELL.map(async path => {
+      try { await cache.add(path); } catch (e) { /* optional asset unavailable */ }
+    }));
     await self.skipWaiting();
   })());
 });

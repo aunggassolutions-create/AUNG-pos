@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s60-dev</title>
+  <title>AUNG Gas Solutions POS v24-s67-prod1</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -368,7 +368,7 @@
     const open = () => new Promise(ok => {
       try {
         if (!window.indexedDB) { useMemDb = true; return ok(null); }
-        const probe = indexedDB.open('aung-gas-pos-dev');
+        const probe = indexedDB.open('aung-gas-pos');
         probe.onerror = () => { useMemDb = true; ok(null); };
         probe.onblocked = () => { useMemDb = true; ok(null); };
         probe.onupgradeneeded = () => {
@@ -385,7 +385,7 @@
           if (missing.length === 0) { ok(d); return; }
           const nextVer = (d.version || 4) + 1;
           d.close();
-          const upg = indexedDB.open('aung-gas-pos-dev', nextVer);
+          const upg = indexedDB.open('aung-gas-pos', nextVer);
           upg.onupgradeneeded = () => {
             const ud = upg.result;
             REQUIRED_STORES.forEach(n => {
@@ -454,12 +454,12 @@
 
     const getSyncUrl = () => {
       if (syncUrl) return syncUrl;
-      try { return localStorage.getItem('aung_dev_sync_url') || ''; } catch (e) { return ''; }
+      try { return localStorage.getItem('aung_prod_sync_url') || ''; } catch (e) { return ''; }
     };
 
     const getSyncSecret = () => {
       if (syncSecret) return syncSecret;
-      try { return localStorage.getItem('aung_dev_sync_secret') || ''; } catch (e) { return ''; }
+      try { return localStorage.getItem('aung_prod_sync_secret') || ''; } catch (e) { return ''; }
     };
 
     const updateSyncBadge = (state, text) => {
@@ -1661,8 +1661,8 @@
       pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
 
       const prt = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
-      try { prt.checked = localStorage.getItem('aung_dev_prt') === '1'; } catch (e) {}
-      prt.onchange = () => { try { localStorage.setItem('aung_dev_prt', prt.checked ? '1' : '0'); } catch (e) {} };
+      try { prt.checked = localStorage.getItem('aung_prod_prt') === '1'; } catch (e) {}
+      prt.onchange = () => { try { localStorage.setItem('aung_prod_prt', prt.checked ? '1' : '0'); } catch (e) {} };
 
       const dIn = h('input', { type: 'date', max: dkey(Date.now()) });
       const hCb = h('input', { type: 'checkbox', checked: '', style: 'width:auto;margin-right:8px' });
@@ -1873,8 +1873,10 @@
             }).filter(Boolean)
           }))
         );
+        // Show voided invoices in today's activity history, but exclude them
+        // from all sales totals and stock/debt calculations via `ok` below.
         const ts = [
-          ...sales.filter(s => saleEffAt(s) >= t0 && !isDropoffSale(s)),
+          ...sales.filter(s => saleEffAt(s) >= t0 && (!isDropoffSale(s) || s.voided)),
           ...dropoffTodayRows
         ].sort((a, b) => saleEffAt(b) - saleEffAt(a));
         const ok = ts.filter(s => !s.voided);
@@ -1882,6 +1884,7 @@
         const tEnd = t1.getTime() - 1;
         const by = { cash: 0, kpay: 0, wave: 0, aya: 0, credit: 0, pending: 0 };
         const col = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+        const debtCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const codCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const invoiceCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
         const pin = { cash: 0, kpay: 0, wave: 0, aya: 0 };
@@ -1899,9 +1902,31 @@
           }
         });
 
-        pays.filter(x => x.at >= t0 && x.at <= tEnd).forEach(x => { if (x.method in col) col[x.method] += Number(x.amount) || 0; });
+        // Customer payments are always real cash-in. Only the portion allocated
+        // to currently active customer debt is shown as debt repayment.
+        // Legacy pays have no invoice id, so allocate FIFO by customer against
+        // non-voided credit sales + opening balances. Excess remains unallocated.
+        const debtRemainByCustomer = new Map(
+          customers().map(c => [c.key, Math.max(0, Number(c.cr) || 0)])
+        );
+        const unallocatedDebtCol = { cash: 0, kpay: 0, wave: 0, aya: 0 };
+        [...pays].filter(x => !x.voided).sort((a, b) => (a.at || 0) - (b.at || 0)).forEach(x => {
+          if (!(x.method in col)) return;
+          const amount = Math.max(0, Number(x.amount) || 0);
+          const key = ck(x.cust);
+          const remaining = debtRemainByCustomer.get(key) || 0;
+          const allocated = Math.min(amount, remaining);
+          debtRemainByCustomer.set(key, Math.max(0, remaining - allocated));
+          if (x.at >= t0 && x.at <= tEnd) {
+            col[x.method] += amount; // full amount received remains in cash-in
+            debtCol[x.method] += allocated;
+            unallocatedDebtCol[x.method] += amount - allocated;
+          }
+        });
         // Pending invoice collection events are stored on sales.collections, not in pays.
         // Include receipts from older invoices in cash-in, but not in today's sales total.
+        // Collection events represent real receipts. Keep them in cash-in even if
+        // the related sale was later voided; voiding reverses the sale, not the receipt.
         sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
           if (c.at < t0 || c.at > tEnd) return;
           (c.parts || []).forEach(p => {
@@ -1916,18 +1941,50 @@
         const actualTodaySales = by.cash + by.kpay + by.wave + by.aya + by.credit + by.pending;
         const gasRefundToday = cf.filter(e => e.type === 'gas_ret' && !e.voided && e.at >= t0 && e.m === 'cash').reduce((a, e) => a + e.amt, 0);
 
+        // Keep sales revenue and later debt/COD/invoice collections visually separate.
         const row = k => h('div', { class: 'li' },
           h('span', {}, PAY[k]),
-          h('b', {}, money(pin[k]) + (codCol[k] ? ' + COD ကောက်ခံ ' + money(codCol[k]) : '') + (invoiceCol[k] ? ' + Invoice ငွေလက်ခံ ' + money(invoiceCol[k]) : ''))
+          h('b', {}, money(pin[k]))
         );
+        const debtCollectedTotal = Object.values(debtCol).reduce((a, n) => a + n, 0);
+        const unallocatedDebtCollectedTotal = Object.values(unallocatedDebtCol).reduce((a, n) => a + n, 0);
+        // Outstanding balance of credit invoices issued today. Apply the same
+        // customer-level FIFO rule used by the debt summary: opening balances
+        // and older invoices consume payments before newer invoices.
+        const debtItems = [];
+        sales.filter(s => !s.voided && creditOf(s) > 0).forEach(s => {
+          debtItems.push({ key: ck(s.cust), at: saleEffAt(s), amount: Math.max(0, creditOf(s)), today: saleEffAt(s) >= t0 && saleEffAt(s) <= tEnd });
+        });
+        cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => {
+          debtItems.push({ key: ck(e.cust), at: Number(e.at) || 0, amount: Math.max(0, Number(e.amt) || 0), today: false });
+        });
+        debtItems.sort((a, b) => a.at - b.at);
+        const paidByCustomer = new Map();
+        [...pays].filter(x => !x.voided).sort((a, b) => (a.at || 0) - (b.at || 0)).forEach(x => {
+          const key = ck(x.cust);
+          paidByCustomer.set(key, (paidByCustomer.get(key) || 0) + Math.max(0, Number(x.amount) || 0));
+        });
+        let todayCreditOutstanding = 0;
+        debtItems.forEach(item => {
+          const paid = Math.min(item.amount, paidByCustomer.get(item.key) || 0);
+          paidByCustomer.set(item.key, Math.max(0, (paidByCustomer.get(item.key) || 0) - paid));
+          if (item.today) todayCreditOutstanding += item.amount - paid;
+        });
+        const codCollectedTotal = Object.values(codCol).reduce((a, n) => a + n, 0);
+        const invoiceCollectedTotal = Object.values(invoiceCol).reduce((a, n) => a + n, 0);
+        const outstandingAllCustomers = customers().reduce((a, c) => a + Math.max(0, Number(c.bal) || 0), 0);
 
         today.replaceChildren(
           h('h2', {}, 'ယနေ့ ရောင်းချမှု: ' + money(actualTodaySales)),
           h('div', { class: 'card' },
             row('cash'), row('kpay'), row('wave'), row('aya'),
-            h('div', { class: 'li' }, h('span', {}, 'ကြွေး (မရသေး)'), h('b', {}, money(by.credit))),
-            by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'ကြွေးဆပ်ရန် ကျန်ငွေ'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
+            h('div', { class: 'li' }, h('span', {}, 'ယနေ့ ကြွေးကျန် (ယနေ့ရောင်းချမှု)'), h('b', {}, money(todayCreditOutstanding))),
+            h('div', { class: 'li' }, h('span', {}, 'လက်ရှိ ကြွေးကျန် (ဖောက်သည်အားလုံး)'), h('b', { style: 'color:var(--red)' }, money(outstandingAllCustomers))),
+            by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'COD / Invoice မရသေးသောငွေ'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
             h('div', { class: 'li' }, h('span', {}, 'FOC (လှူ/လက်ဆောင်)'), h('b', {}, focN + ' ခု')),
+            h('div', { class: 'li' }, h('span', {}, 'ကြွေးကောက်'), h('b', {}, money(debtCollectedTotal))),
+            codCollectedTotal ? h('div', { class: 'li' }, h('span', {}, 'COD ကောက်ခံငွေ'), h('b', {}, money(codCollectedTotal))) : '',
+            invoiceCollectedTotal ? h('div', { class: 'li' }, h('span', {}, 'Invoice ငွေလက်ခံ'), h('b', {}, money(invoiceCollectedTotal))) : '',
             h('div', { class: 'li' }, h('span', {}, 'ဆိုင်ထဲ ငွေသားဝင် (အသားတင်)'), h('b', {}, money(pin.cash + col.cash - gasRefundToday)))
           ),
           h('div', { class: 'card' }, ts.length ? ts.map(s => {
@@ -1953,7 +2010,7 @@
                   onclick: async () => {
                     if (!(await requireAdmin('ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
                     if (!(await guardMonthLock(saleEffAt(s), msg))) return;
-                    if (!(await uiConfirm('ဒီရောင်းချမှုကို ပယ်ဖျက်မလား?'))) return;
+                    if (!(await uiConfirm('ဒီရောင်းချမှုကို ပယ်ဖျက်မလား?' + voidDebtNote(s)))) return;
                     const now = Date.now();
                     await run(['sales', 'cf', 'gasEv'], 'readwrite', t => {
                       t.objectStore('sales').put({ ...s, voided: true, voidedAt: now });
@@ -2000,7 +2057,7 @@
           list, tot,
           h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
           h('label', {}, 'ငွေပေးချေမှုနည်းလမ်း / အရောင်းအမျိုးအစား'), pay,
-          pHint, riderBox, cust, tagIn,
+          pHint, riderBox, split, cust, tagIn,
           h('label', { style: 'display:flex;align-items:center' }, prt, 'ပုံမှန်ရောင်းချမှုတွင် ဘောင်ချာ print ထုတ်မည်'),
           save,
           invoiceFirst,
@@ -2027,6 +2084,18 @@
       cf.filter(e => e.type === 'ob' && !e.voided).forEach(e => { get(e.cust).cr += Number(e.amt) || 0; });
       pays.filter(x => !x.voided).forEach(x => { get(x.cust).pd += Number(x.amount) || 0; });
       return Object.values(m).map(c => ({ ...c, bal: c.cr - c.pd }));
+    }
+    // v24-s67-prod1: warn when voiding a credit sale would leave the customer overpaid
+    // (payments recorded against that credit are NOT reversed by voiding the sale).
+    function voidDebtNote(s) {
+      const cr = creditOf(s);
+      if (!(cr > 0)) return '';
+      const k = ck(s.cust) || '__unknown__';
+      const c = customers().find(x => x.key === k);
+      if (!c) return '';
+      const after = c.bal - cr;
+      if (after >= -0.5) return '';
+      return '\n\n⚠️ ' + c.name + ' ဆီက ပေးပြီးသား ငွေမှတ်တမ်းတွေ ကျန်နေမှာမို့ ပယ်ပြီးရင် ပိုငွေ ' + money(Math.abs(after)) + ' ဖြစ်သွားပါမယ်။ အဲဒီငွေက မှားမှတ်ထားတာဆိုရင် ဖောက်သည်စာမျက်နှာ → \"ပြန်ပေးခဲ့တာများ\" ထဲက ပယ်ဖျက်ပါ။';
     }
     const sd_ = t => new Date(t).toLocaleDateString('en-GB') + ' ' + new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -2364,7 +2433,7 @@
               onclick: async () => {
                 if (!(await requireAdmin('ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
                 if (!(await guardMonthLock(saleEffAt(x), msg))) return;
-                if (!(await uiConfirm('ဒီအရောင်းဘောင်ချာကို ပယ်ဖျက် (Void) လုပ်မလား? (ကြွေးစာရင်းထဲမှ အလိုအလျောက် ပြန်နှုတ်သွားပါမည်)'))) return;
+                if (!(await uiConfirm('ဒီအရောင်းဘောင်ချာကို ပယ်ဖျက် (Void) လုပ်မလား? (ကြွေးစာရင်းထဲမှ အလိုအလျောက် ပြန်နှုတ်သွားပါမည်)' + voidDebtNote(x)))) return;
                 const now = Date.now();
                 await run(['sales', 'cf', 'gasEv'], 'readwrite', t => {
                   t.objectStore('sales').put({ ...x, voided: true, voidedAt: now });
@@ -2387,7 +2456,22 @@
           )
         )) : h('small', {}, 'မရှိသေးပါ။')),
         h('h2', {}, 'ပြန်ပေးခဲ့တာများ'),
-        h('div', { class: 'card' }, ps.length ? ps.map(x => h('div', { class: 'li' }, h('span', {}, sd_(x.at) + ' · ' + PAY[x.method]), h('b', {}, money(x.amount)))) : h('small', {}, 'မရှိသေးပါ။'))
+        h('div', { class: 'card' }, ps.length ? ps.map(x => h('div', { class: 'li' }, h('span', {}, sd_(x.at) + ' · ' + PAY[x.method]),
+          h('span', { style: 'text-align:right' }, h('b', {}, money(x.amount)), ' ',
+            h('button', {
+              class: 'g',
+              style: 'padding:2px 8px;font-size:12px',
+              onclick: async () => {
+                if (!(await requireAdmin('ကြွေးပြန်ပေး မှတ်တမ်း ပယ်ဖျက်ခြင်း'))) return;
+                if (!(await guardMonthLock(x.at, msg))) return;
+                if (!(await uiConfirm(c.name + ' ရဲ့ ' + sd_(x.at) + ' က ' + money(x.amount) + ' (' + PAY[x.method] + ') ပြန်ပေးမှတ်တမ်းကို ပယ်ဖျက်မလား?\n\n(ကြွေးကျန်ထဲ ပြန်ပေါင်းထည့်မယ်၊ အဲဒီနေ့ ငွေသားဝင်ထဲကလည်း နှုတ်သွားပါမယ်)'))) return;
+                try {
+                  await put('pays', { ...x, voided: true, voidedAt: Date.now() });
+                  await reload();
+                  viewCustDetail(key);
+                } catch (e) { note(msg, 'မပယ်ဖျက်နိုင်ပါ: ' + (e && e.message || e)); }
+              }
+            }, 'ပယ်ဖျက်')))) : h('small', {}, 'မရှိသေးပါ။'))
       );
     }
 
@@ -3397,7 +3481,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s61-dev (COD payment option + conditional delivery rider + COD labels)';
+    const APP_VER = 'v24-s67-prod1 (void repayment records and overpayment warning)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3665,8 +3749,8 @@
           syncUrl = v;
           syncSecret = kVal;
           try {
-            localStorage.setItem('aung_dev_sync_url', v);
-            localStorage.setItem('aung_dev_sync_secret', kVal);
+            localStorage.setItem('aung_prod_sync_url', v);
+            localStorage.setItem('aung_prod_sync_secret', kVal);
           } catch (e) {}
           await run('meta', 'readwrite', t => {
             t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3688,8 +3772,8 @@
               syncUrl = v;
               syncSecret = kVal;
               try {
-                localStorage.setItem('aung_dev_sync_url', v);
-                localStorage.setItem('aung_dev_sync_secret', kVal);
+                localStorage.setItem('aung_prod_sync_url', v);
+                localStorage.setItem('aung_prod_sync_secret', kVal);
               } catch (e) {}
               await run('meta', 'readwrite', t => {
                 t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3720,8 +3804,8 @@
             syncUrl = v;
             syncSecret = kVal;
             try {
-              localStorage.setItem('aung_dev_sync_url', v);
-              localStorage.setItem('aung_dev_sync_secret', kVal);
+              localStorage.setItem('aung_prod_sync_url', v);
+              localStorage.setItem('aung_prod_sync_secret', kVal);
             } catch (e) {}
             await run('meta', 'readwrite', t => {
               t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3913,9 +3997,9 @@
                   await Promise.all(own.map(r => r.unregister()));
                 }
                 if ('caches' in window) {
-                  const DEV_CACHE_PREFIX = 'aung-gas-pos-dev-';
+                  const PROD_CACHE_PREFIX = 'aung-gas-pos-prod-';
                   const ks = await caches.keys();
-                  await Promise.all(ks.filter(k => k.startsWith(DEV_CACHE_PREFIX)).map(k => caches.delete(k)));
+                  await Promise.all(ks.filter(k => k.startsWith(PROD_CACHE_PREFIX)).map(k => caches.delete(k)));
                 }
                 location.reload();
               } catch (e) { note(msg, 'မအောင်မြင်ပါ: ' + (e && e.message || e)); }
@@ -3981,6 +4065,8 @@
       }));
       // Pending/COD receipts are real cash-flow inflows on the collection date.
       // Keep them separate from the original pending invoice so they are not double-counted.
+      // A voided invoice reverses its linked COD/pending collections as part of
+      // the automatic void operation; do not retain those receipts in cash flow.
       sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
         if (c.at >= a && c.at <= b) (c.parts || []).forEach(x => {
           if (x.m === m) i += Number(x.a) || 0;
@@ -4612,8 +4698,8 @@
           if (x.m in pin) pin[x.m] += Number(x.a) || 0;
         });
       }));
-      // Pending/COD invoice collections are cash receipts on the actual collection date.
-      sales.filter(s => !s.voided).forEach(s => (s.collections || []).forEach(c => {
+      // Pending/COD invoice collections remain real cash receipts even after invoice void.
+      sales.forEach(s => (s.collections || []).forEach(c => {
         if (c.at >= a && c.at <= b) (c.parts || []).forEach(x => {
           if (x.m in pin) pin[x.m] += Number(x.a) || 0;
         });
