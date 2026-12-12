@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-prod1</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev3</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -368,7 +368,7 @@
     const open = () => new Promise(ok => {
       try {
         if (!window.indexedDB) { useMemDb = true; return ok(null); }
-        const probe = indexedDB.open('aung-gas-pos');
+        const probe = indexedDB.open('aung-gas-pos-dev');
         probe.onerror = () => { useMemDb = true; ok(null); };
         probe.onblocked = () => { useMemDb = true; ok(null); };
         probe.onupgradeneeded = () => {
@@ -385,7 +385,7 @@
           if (missing.length === 0) { ok(d); return; }
           const nextVer = (d.version || 4) + 1;
           d.close();
-          const upg = indexedDB.open('aung-gas-pos', nextVer);
+          const upg = indexedDB.open('aung-gas-pos-dev', nextVer);
           upg.onupgradeneeded = () => {
             const ud = upg.result;
             REQUIRED_STORES.forEach(n => {
@@ -454,12 +454,12 @@
 
     const getSyncUrl = () => {
       if (syncUrl) return syncUrl;
-      try { return localStorage.getItem('aung_prod_sync_url') || ''; } catch (e) { return ''; }
+      try { return localStorage.getItem('aung_dev_sync_url') || ''; } catch (e) { return ''; }
     };
 
     const getSyncSecret = () => {
       if (syncSecret) return syncSecret;
-      try { return localStorage.getItem('aung_prod_sync_secret') || ''; } catch (e) { return ''; }
+      try { return localStorage.getItem('aung_dev_sync_secret') || ''; } catch (e) { return ''; }
     };
 
     const updateSyncBadge = (state, text) => {
@@ -1661,8 +1661,8 @@
       pay.onchange = sync; sA.onchange = sync; sB.onchange = sync; aA.oninput = sync;
 
       const prt = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px' });
-      try { prt.checked = localStorage.getItem('aung_prod_prt') === '1'; } catch (e) {}
-      prt.onchange = () => { try { localStorage.setItem('aung_prod_prt', prt.checked ? '1' : '0'); } catch (e) {} };
+      try { prt.checked = localStorage.getItem('aung_dev_prt') === '1'; } catch (e) {}
+      prt.onchange = () => { try { localStorage.setItem('aung_dev_prt', prt.checked ? '1' : '0'); } catch (e) {} };
 
       const dIn = h('input', { type: 'date', max: dkey(Date.now()) });
       const hCb = h('input', { type: 'checkbox', checked: '', style: 'width:auto;margin-right:8px' });
@@ -2085,7 +2085,7 @@
       pays.filter(x => !x.voided).forEach(x => { get(x.cust).pd += Number(x.amount) || 0; });
       return Object.values(m).map(c => ({ ...c, bal: c.cr - c.pd }));
     }
-    // v24-s67-prod1: warn when voiding a credit sale would leave the customer overpaid
+    // v24-s67-dev3: warn when voiding a credit sale would leave the customer overpaid
     // (payments recorded against that credit are NOT reversed by voiding the sale).
     function voidDebtNote(s) {
       const cr = creditOf(s);
@@ -3481,7 +3481,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-prod1 (void repayment records and overpayment warning)';
+    const APP_VER = 'v24-s67-dev3 (void repayment records and overpayment warning)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3749,8 +3749,8 @@
           syncUrl = v;
           syncSecret = kVal;
           try {
-            localStorage.setItem('aung_prod_sync_url', v);
-            localStorage.setItem('aung_prod_sync_secret', kVal);
+            localStorage.setItem('aung_dev_sync_url', v);
+            localStorage.setItem('aung_dev_sync_secret', kVal);
           } catch (e) {}
           await run('meta', 'readwrite', t => {
             t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3772,8 +3772,8 @@
               syncUrl = v;
               syncSecret = kVal;
               try {
-                localStorage.setItem('aung_prod_sync_url', v);
-                localStorage.setItem('aung_prod_sync_secret', kVal);
+                localStorage.setItem('aung_dev_sync_url', v);
+                localStorage.setItem('aung_dev_sync_secret', kVal);
               } catch (e) {}
               await run('meta', 'readwrite', t => {
                 t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3804,8 +3804,8 @@
             syncUrl = v;
             syncSecret = kVal;
             try {
-              localStorage.setItem('aung_prod_sync_url', v);
-              localStorage.setItem('aung_prod_sync_secret', kVal);
+              localStorage.setItem('aung_dev_sync_url', v);
+              localStorage.setItem('aung_dev_sync_secret', kVal);
             } catch (e) {}
             await run('meta', 'readwrite', t => {
               t.objectStore('meta').put({ k: 'syncUrl', v });
@@ -3997,9 +3997,9 @@
                   await Promise.all(own.map(r => r.unregister()));
                 }
                 if ('caches' in window) {
-                  const PROD_CACHE_PREFIX = 'aung-gas-pos-prod-';
+                  const DEV_CACHE_PREFIX = 'aung-gas-pos-dev-';
                   const ks = await caches.keys();
-                  await Promise.all(ks.filter(k => k.startsWith(PROD_CACHE_PREFIX)).map(k => caches.delete(k)));
+                  await Promise.all(ks.filter(k => k.startsWith(DEV_CACHE_PREFIX)).map(k => caches.delete(k)));
                 }
                 location.reload();
               } catch (e) { note(msg, 'မအောင်မြင်ပါ: ' + (e && e.message || e)); }
