@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev6</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev7</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -827,6 +827,18 @@
     };
     const payOf = s => s.pay || 'cash';
     const amt = l => l.foc ? 0 : l.qty * l.price;
+    // v24-s67-dev7: original open time of a cylinder. Swapping out a cylinder that still has gas re-dates its record
+    // (at = now + 5, only to push it behind the new cylinder in the queue). Date-based stock maths must use the
+    // ORIGINAL time, otherwise the old cylinder's capacity is deducted a second time on the swap day.
+    const cylAt = e => {
+      if (e.origAt) return e.origAt;
+      const so = (e.log || []).find(l => /swapped out/.test(l.t));
+      if (so && Math.abs((e.at || 0) - (so.at || 0) - 5) <= 2) {   // record re-dated by an older swap (no origAt saved)
+        const earlier = (e.log || []).map(l => l.at).filter(t => t && t < so.at);
+        if (earlier.length) return Math.min(...earlier) - 1;
+      }
+      return e.at;
+    };
     // v24-s67-dev6: remaining unpaid amount of a credit / split purchase (gasEv or stk record).
     // split purchases keep only the credit remainder in credAmt; later repayments are listed in payments[].
     const payLeftOf = (e, tot) => {
@@ -1061,7 +1073,7 @@
         await run('gasEv', 'readwrite', t => {
           const o = t.objectStore('gasEv');
           if (hasLeftover) {
-            o.put({ ...c, at: now + 5, log: [...(c.log || []), { at: now, t: 'swapped out with ' + R(rem) + ' viss remaining' }] });
+            o.put({ ...c, at: now + 5, origAt: c.origAt || c.at, log: [...(c.log || []), { at: now, t: 'swapped out with ' + R(rem) + ' viss remaining' }] });
           } else {
             o.put({ ...c, closed: true, closedAt: now, leftover: 0, gain, cansOut: cansUsed });
           }
@@ -2862,7 +2874,8 @@
         const afterPrev = dbounds(prevClose.date)[1] + 1;
         let delta = 0;
         gasEv.forEach(e => {
-          if (e.at >= afterPrev && e.at < a) {
+          const et = e.type === 'cyl' ? cylAt(e) : e.at;
+          if (et >= afterPrev && et < a) {
             const v = AGENTS[e.agent] ? AGENTS[e.agent].viss : cfg.usable;
             if ((e.type === 'recv' || e.type === 'eswap') && !e.ground) delta += (e.actualViss > 0 ? e.actualViss : e.qty * v);
             if (e.type === 'cyl' && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) delta -= e.cap;
@@ -2878,7 +2891,7 @@
       } else {
         let v = 0;
         gasEv.forEach(e => {
-          if (e.at < a) {
+          if ((e.type === 'cyl' ? cylAt(e) : e.at) < a) {
             const av = AGENTS[e.agent] ? AGENTS[e.agent].viss : cfg.usable;
             if (e.type === 'recv' || e.type === 'eswap') v += (e.actualViss > 0 ? e.actualViss : e.qty * av);
             if (e.type === 'cyl' && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) v -= e.cap;
@@ -2919,7 +2932,7 @@
       let canSwapViss = 0;
       const canSwapDetails = [];
       gasEv.forEach(e => {
-        if (e.at >= a && e.at <= b && e.type === 'cyl' && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) {
+        if (e.type === 'cyl' && cylAt(e) >= a && cylAt(e) <= b && e.role === 'can' && (!e.fromMain || e.isOwnCanTransfer)) {
           canSwapViss += e.cap;
           canSwapDetails.push((e.agent || 'TT Gas') + ' (' + e.cap + ' viss)');
         }
@@ -3594,7 +3607,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev6 (split payment for purchases + partial credit repayment)';
+    const APP_VER = 'v24-s67-dev7 (fix: cylinder swap no longer deducts the old can twice)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
