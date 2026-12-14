@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev9</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev10</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3633,7 +3633,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev9 (payroll tab: monthly pay, advances deduction, pay slips)';
+    const APP_VER = 'v24-s67-dev10 (simple cash / online statements)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5424,37 +5424,84 @@
           walletCashOut > 0 ? row('− Wallet ကနေ ပြန်လွှဲ', money(walletCashOut), 'var(--red)') : '',
           h('div', { class: 'li' }, h('b', {}, '= လက်ကျန်ငွေ'), h('b', { style: 'color:var(--navy)' }, money(walletCashEnd)))
         );
-        const acc = (label, v) => v === null ? row(label, 'အဖွင့်ငွေ မသတ်မှတ်ရသေး', 'var(--red)') : row(label, money(v));
-        const sBreak = (() => { const p = MTH.filter(m => pin[m] > 0).map(m => PAY[m] + ' ' + num(pin[m])); return p.length > 1 ? ' (' + p.join(' · ') + ')' : ''; })();
+        // v24-s67-dev10: simple statements, the way Chaw Su Wai keeps the books:
+        // opening + income - expenses = closing, one for cash (drawer + wallet cash) and one for online payments.
+        // Display only: stored records and the per-account cards (kept below, collapsed) are unchanged.
+        const isCashSet = x => x === 'cash' || x === 'wallet_cash';
+        const xfersToday = cf.filter(e => e.type === 'xfer' && !e.voided && e.at >= a && e.at <= b);
+        const cashXIn = xfersToday.filter(e => isCashSet(e.to) && !isCashSet(e.from)).reduce((x, e) => x + (Number(e.amt) || 0), 0);
+        const cashXOut = xfersToday.filter(e => isCashSet(e.from) && !isCashSet(e.to)).reduce((x, e) => x + (Number(e.amt) || 0), 0);
+        const S = (ms, o) => ms.reduce((x, m) => x + (o[m] || 0), 0);
+        const grpOf = ms => { const g = {}; ms.forEach(m => Object.entries(grpBy[m] || {}).forEach(([gk, v]) => { g[gk] = (g[gk] || 0) + v; })); return g; };
+        const simpleStmt = (title, ms, openV, openUnset, xIn, xOut, endOld) => {
+          const incomeRows = [
+            ['+ ရောင်းရငွေ', S(ms, pin), ''],
+            ['+ ကြွေးဆပ်ရငွေ', S(ms, col), ''],
+            ['+ အိုးလျော်ကြေးရငွေ', S(ms, compInByM), 'var(--ok)'],
+            ['+ Factory ငွေပြန်အမ်း', S(ms, facRefByM), 'var(--ok)'],
+            ['+ O2 အိုးငှား စဘော်လက်ခံ', S(ms, depInByM), 'var(--navy)'],
+            ['+ O2 အိုးငှားခ ထပ်ဆောင်းရငွေ', S(ms, rentInByM), 'var(--ok)'],
+            ['+ ယာယီချေးငွေ (အဝင်)', S(ms, loanInByM), 'var(--navy)'],
+            ['+ ငွေလွှဲလက်ခံ', xIn, 'var(--ok)']
+          ];
+          const incomeShown = incomeRows.filter((r, i) => i < 2 || r[1] > 0);
+          const totIn = incomeRows.reduce((x, r) => x + r[1], 0);
+          const g = grpOf(ms);
+          const expShown = ['op', 'adv', 'sal', 'rent', 'fac', 'sav', 'chaw'].filter(gk => gk === 'op' || (g[gk] || 0) > 0).map(gk => ['− ' + EXG[gk], g[gk] || 0, '']);
+          const outRows = [
+            ...expShown,
+            ['− Inventory / ကုန်ဝယ်ငွေ', S(ms, invOutByM), 'var(--red)'],
+            ['− O2 စဘော် ပြန်အမ်းငွေ', S(ms, depOutByM), 'var(--red)'],
+            ['− Gas ပြန်အမ်းငွေ', S(ms, gasRefByM), 'var(--red)'],
+            ['− ချေးငွေပြန်ဆပ်', S(ms, loanOutByM), 'var(--red)'],
+            ['− ငွေလွှဲထုတ်', xOut, 'var(--red)']
+          ];
+          const outShown = outRows.filter((r, i) => i < expShown.length ? true : r[1] > 0);
+          const totOut = outRows.reduce((x, r) => x + r[1], 0);
+          const endV = openV + totIn - totOut;
+          const mism = Math.abs(endV - endOld) > 0.5;
+          const sub = t => h('div', { style: 'font-weight:700;margin:10px 0 2px;color:var(--navy)' }, t);
+          return { endV, node: h('div', { class: 'card' },
+            h('b', {}, title),
+            openUnset ? h('div', { class: 'msg e' }, 'အဖွင့်ငွေ မသတ်မှတ်ရသေးပါ။ အောက်က "အသေးစိတ်" ထဲမှာ အဖွင့်ငွေ မှတ်ပါ။') : '',
+            row('ငွေစာရင်းအဖွင့်', money(openV)),
+            sub('ဝင်ငွေ'),
+            ...incomeShown.map(r => row(r[0], money(r[1]), r[2])),
+            h('div', { class: 'li' }, h('b', {}, 'ဝင်ငွေ စုစုပေါင်း'), h('b', {}, money(totIn))),
+            sub('အသုံးစရိတ်'),
+            ...outShown.map(r => row(r[0], money(r[1]), r[2])),
+            h('div', { class: 'li' }, h('b', {}, 'အသုံးစရိတ် စုစုပေါင်း'), h('b', {}, money(totOut))),
+            h('div', { class: 'li', style: 'border-top:2px solid var(--line);margin-top:8px;padding-top:8px' }, h('b', {}, '= လက်ကျန်ငွေ (အဖွင့် + ဝင်ငွေ − အသုံးစရိတ်)'), h('b', { style: 'font-size:18px;color:' + (endV < 0 ? 'var(--red)' : 'var(--navy)') }, money(endV))),
+            mism ? h('div', { class: 'msg e' }, 'စာရင်းမကိုက်ပါ (အသေးစိတ်စာရင်းက ' + money(endOld) + ')။ ဒီစာကြောင်း မြင်ရင် ပြောပြပါ။') : ''
+          ) };
+        };
+        const ONL = ['kpay', 'wave', 'aya'];
+        const onlineXIn = xfersToday.filter(e => ONL.includes(e.to) && !ONL.includes(e.from)).reduce((x, e) => x + (Number(e.amt) || 0), 0);
+        const onlineXOut = xfersToday.filter(e => ONL.includes(e.from) && !ONL.includes(e.to)).reduce((x, e) => x + (Number(e.amt) || 0), 0);
+        const cashOpenV = (ops[0] || 0) + walletCashOpen;
+        const cashEndOld = (exAll[0] || 0) + walletCashEnd;
+        const onOpenV = [1, 2, 3].reduce((x, i) => x + (ops[i] || 0), 0);
+        const onEndOld = [1, 2, 3].reduce((x, i) => x + (exAll[i] || 0), 0);
+        const onUnset = [1, 2, 3].some(i => ops[i] === null && (i === 1 || Math.abs(netOf(MTH[i])) > 0.5));
+        const cashS = simpleStmt('ငွေသားစာရင်း', ['cash'], cashOpenV, ops[0] === null, cashXIn, cashXOut, cashEndOld);
+        const onlS = simpleStmt('Online ငွေစာရင်း (KPay / Wave / AyA)', ONL, onOpenV, onUnset, onlineXIn, onlineXOut, onEndOld);
+        const onTypes = [1, 2, 3].filter(i => i === 1 || (exAll[i] !== null && exAll[i] !== 0)).map(i => PAY[MTH[i]] + ' ' + money(exAll[i] || 0));
+        const sumCard = h('div', { class: 'card' },
+          h('b', {}, 'ငွေစာရင်း — လက်ကျန် စုစုပေါင်း'),
+          row('ငွေသား', money(cashS.endV)),
+          row('Online', money(onlS.endV)),
+          h('small', {}, 'Online ထဲက: ' + onTypes.join(' · ')),
+          h('div', { class: 'li' }, h('b', {}, '= စုစုပေါင်း'), h('b', { style: 'font-size:18px;color:' + (clo < 0 ? 'var(--red)' : 'var(--ok)') }, money(clo)))
+        );
         body = [
-          h('button', { class: 'n', style: 'width:100%;margin-bottom:8px;padding:10px;font-weight:700', onclick: () => viewExp(k, 3) }, '⇄ ဆိုင်ငွေ ↔ Wallet ငွေလွှဲပြောင်းမည်'),
-          h('div', { class: 'card' },
-            h('b', {}, 'ငွေစာရင်း — လက်ကျန် စုစုပေါင်း'),
-            acc('ဆိုင် Cash Drawer (ငွေသား)', exAll[0]),
-            row('Chaw Su Wai Wallet (ငွေသား)', money(walletCashEnd)),
-            acc('KPay', exAll[1]),
-            (exAll[2] !== null && exAll[2] !== 0) ? acc('Wave Pay', exAll[2]) : '',
-            (exAll[3] !== null && exAll[3] !== 0) ? acc('AyA Pay', exAll[3]) : '',
-            h('div', { class: 'li' }, h('b', {}, '= စုစုပေါင်း'), h('b', { style: 'font-size:18px;color:' + (clo < 0 ? 'var(--red)' : 'var(--ok)') }, money(clo))),
-            h('small', {}, 'ဆိုင်ကနေ Wallet ကို ငွေလွှဲတာကို စုစုပေါင်းထဲ တစ်ခါပဲ ပေါင်းပါတယ်။'),
-            unset ? h('div', { class: 'msg e' }, 'အဖွင့်ငွေ မသတ်မှတ်ရသေးတာ ' + unset + ' ခု ရှိလို့ ဒီစုစုပေါင်း မပြည့်စုံသေးပါ။') : ''
+          sumCard,
+          cashS.node,
+          onlS.node,
+          h('details', { class: 'card' },
+            h('summary', { style: 'font-weight:700;cursor:pointer' }, 'အသေးစိတ် — အကောင့်အလိုက်၊ အဖွင့်ငွေ မှတ်ရန်၊ ရေတွက်ပြီး ပိတ်ရန်'),
+            cardsM[0], walletCard, ...cardsM.slice(1)
           ),
-          h('div', { class: 'card' },
-            h('b', {}, 'ဒီနေ့ ငွေဝင် / ငွေထွက် (အကောင့်အားလုံး)'),
-            row('+ ရောင်းရငွေ' + sBreak, money(sIn)),
-            row('+ ကြွေးဆပ်ရငွေ', money(cIn)),
-            dIn > 0 ? row('+ O2 အိုးငှား စဘော်လက်ခံ', money(dIn), 'var(--navy)') : '',
-            rIn > 0 ? row('+ O2 အိုးငှားခ ထပ်ဆောင်းရငွေ', money(rIn), 'var(--ok)') : '',
-            lIn > 0 ? row('+ ယာယီချေးငွေ (အဝင်)', money(lIn), 'var(--navy)') : '',
-            ...expRows(grpAll),
-            invOut > 0 ? row('− Inventory ဝယ်ယူမှု (P&L စရိတ်မဟုတ်)', money(invOut), 'var(--red)') : '',
-            dOut > 0 ? row('− O2 စဘော် ပြန်အမ်းငွေ', money(dOut), 'var(--red)') : '',
-            gOut > 0 ? row('− Gas ပြန်အမ်းငွေ', money(gOut), 'var(--red)') : '',
-            lOut > 0 ? row('− ချေးငွေပြန်ဆပ် (အထွက်)', money(lOut), 'var(--red)') : ''
-          ),
-          cardsM[0],
-          walletCard,
-          ...cardsM.slice(1)
+          h('button', { class: 'n', style: 'width:100%;margin-top:8px;padding:10px;font-weight:700', onclick: () => viewExp(k, 3) }, '⇄ ဆိုင်ငွေ ↔ Wallet ငွေလွှဲပြောင်းမည်')
         ];
       } else if (repTab === 3) {
         const todayExpenseTotal = ed.reduce((x, e) => x + (Number(e.amt) || 0), 0);
