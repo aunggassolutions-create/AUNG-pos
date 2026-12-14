@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev8</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev9</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3633,7 +3633,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev8 (staff list, staff advances, repairer tag, delivery name merge)';
+    const APP_VER = 'v24-s67-dev9 (payroll tab: monthly pay, advances deduction, pay slips)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3841,10 +3841,26 @@
         if (dup) { await uiAlert('"' + dup.name + '" နဲ့ နာမည်/အခြားနာမည် ထပ်နေပါတယ်။'); return null; }
         return { name: nm, role: String(role).trim(), aliases };
       };
+      const askPay = async s => {
+        const nn = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+        const q = async (label, cur) => uiPrompt(label, cur == null || cur === 0 ? '' : String(cur), 'number');
+        const basic = await q('အခြေခံလစာ (ကျပ်)', s.basic); if (basic === null) return null;
+        const att = await q('ရက်မှန်ကြေး အပြည့် (ကျပ်၊ မရှိရင် ဗလာ)', s.attAllow); if (att === null) return null;
+        const kpi = await q('KPI ဘောနပ် အများဆုံး (ကျပ်၊ မရှိရင် ဗလာ)', s.kpiMax); if (kpi === null) return null;
+        const ot = await q('OT တစ်နာရီ (ကျပ်၊ မရှိရင် ဗလာ)', s.otRate); if (ot === null) return null;
+        const comm = await q('Repair ကော်မရှင် % (မရှိရင် ဗလာ)', s.commPct); if (comm === null) return null;
+        const dv = await uiPrompt('Delivery Way ခ ရမလား (1 = ရ၊ 0 = မရ)', s.delivery ? '1' : '0', 'number'); if (dv === null) return null;
+        return { basic: nn(basic), attAllow: nn(att), kpiMax: nn(kpi), otRate: nn(ot), commPct: nn(comm), delivery: nn(dv) === 1 };
+      };
       const rows = staffList.map(s => h('div', { class: 'li', style: 'flex-wrap:wrap' },
         h('span', { class: s.active === false ? 'void' : '' }, h('b', {}, s.name), s.role ? ' · ' + s.role : '', h('br'),
-          h('small', {}, (s.aliases && s.aliases.length ? 'အခြားနာမည်: ' + s.aliases.join(', ') : 'အခြားနာမည် မရှိ') + (s.active === false ? ' · ရပ်ထားသည်' : ''))),
+          h('small', {}, (s.aliases && s.aliases.length ? 'အခြားနာမည်: ' + s.aliases.join(', ') : 'အခြားနာမည် မရှိ') + (s.active === false ? ' · ရပ်ထားသည်' : '') + (parseFloat(s.basic) > 0 ? ' · လစာသတ်မှတ်ပြီး ✔' : ' · လစာ မသတ်မှတ်ရသေး'))),
         h('span', { style: 'display:flex;gap:6px' },
+          h('button', { class: 'n', onclick: async () => {
+            if (!(await requireAdmin('လစာသတ်မှတ်ချက် ပြင်ခြင်း'))) return;
+            const f = await askPay(s); if (!f) return;
+            try { await saveStaff(staffList.map(x => x.id === s.id ? { ...x, ...f } : x)); } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+          } }, 'လစာသတ်မှတ်'),
           h('button', { class: 'n', onclick: async () => {
             if (!(await requireAdmin('ဝန်ထမ်းစာရင်း ပြင်ခြင်း'))) return;
             const f = await askFields(s); if (!f) return;
@@ -3871,11 +3887,24 @@
           ]);
         } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
       } }, 'နာမည် ၄ ခု တစ်ခါတည်း ထည့်မည်');
+      const wlh = findStaff('Wai Linn Htet'), mkt = findStaff('Min Ko Thein');
+      const pdfBtn = ((wlh && !(parseFloat(wlh.basic) > 0)) || (mkt && !(parseFloat(mkt.basic) > 0))) ? h('button', { class: 'n', style: 'margin-top:6px', onclick: async () => {
+        if (!(await requireAdmin('လစာသတ်မှတ်ချက် ဖြည့်ခြင်း'))) return;
+        if (!(await uiConfirm('စာချုပ် PDF ပါ အတိုင်း ဖြည့်မလား?\nWai Linn Htet: အခြေခံ ၄၀၀,၀၀၀ · ရက်မှန် ၅၀,၀၀၀ · KPI ၅၀,၀၀၀ · OT ၁,၅၀၀/နာရီ · Delivery Way ရ\nMin Ko Thein: အခြေခံ ၄၀၀,၀၀၀ · ရက်မှန် ၅၀,၀၀၀ · KPI ၅၀,၀၀၀ · OT ၁,၅၀၀/နာရီ · Repair ကော်မရှင် ၁၅%\n(နောက်မှ "လစာသတ်မှတ်" နဲ့ ပြင်လို့ရပါတယ်)'))) return;
+        const base = { basic: 400000, attAllow: 50000, kpiMax: 50000, otRate: 1500 };
+        try {
+          await saveStaff(staffList.map(x => {
+            if (wlh && x.id === wlh.id && !(parseFloat(x.basic) > 0)) return { ...x, ...base, commPct: 0, delivery: true };
+            if (mkt && x.id === mkt.id && !(parseFloat(x.basic) > 0)) return { ...x, ...base, commPct: 15, delivery: false };
+            return x;
+          }));
+        } catch (e) { uiAlert('မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+      } }, 'စာချုပ်အတိုင်း လစာအချက်အလက် ဖြည့်မည် (Wai Linn Htet, Min Ko Thein)') : '';
       return h('div', { class: 'card' },
         h('b', {}, 'ဝန်ထမ်းစာရင်း (Admin)'),
         h('small', { style: 'display:block' }, 'ကြိုငွေ၊ Delivery ပို့သူ၊ Repair ပြင်သူ ရွေးတဲ့နေရာတွေမှာ သုံးပါတယ်။ အခြားနာမည် (WLH စသည်) ထည့်ထားရင် Delivery Way မှာ နာမည်ရောနေတာ တစ်ယောက်တည်း ပေါင်းပေးမယ်။'),
         ...(rows.length ? rows : [h('small', {}, 'ဝန်ထမ်းစာရင်း မရှိသေးပါ။')]),
-        addBtn, presetBtn);
+        addBtn, presetBtn, pdfBtn);
     }
 
     function viewData() {
@@ -4229,6 +4258,7 @@
       transport: 'သယ်ယူပို့ဆောင်စရိတ် (ကားခ/ဆီဖိုး)',
       owner: 'အိမ်အသုံးစရိတ် / လစာ',
       advance: 'ဝန်ထမ်းကြိုငွေ',
+      salary: 'ဝန်ထမ်းလစာ',
       chawsuwai: 'Chaw Su Wai — ယခင်မှတ်တမ်း (ပြင်ဆင်ရန်)',
       savings: 'စုငွေ (Savings)',
       other: 'အထွေထွေ အသုံးစရိတ်'
@@ -4944,6 +4974,260 @@
 
     let repTab = 1;
     let repMonth = null;
+    // =========================================================================
+    // v24-s67-dev9: PAYROLL (monthly pay per staff member, pay slips)
+    // Pay terms live on the staff record (basic, attAllow, kpiMax, otRate, commPct, delivery).
+    // One cf row per staff per month: id 'payroll-YYYY-MM-<staffId>', type 'payroll', status 'draft' | 'paid'.
+    // Paying records ONE expense (cat 'salary') for the net cash handed over; advances already paid out earlier are
+    // deducted here, so the labour cost is counted once. Unpaid Delivery Way trips are settled through the same payment.
+    // =========================================================================
+    let payMonth = '';
+    const monthBoundsOf = ym => { const [y, m] = ym.split('-').map(Number); return [new Date(y, m - 1, 1).getTime(), new Date(y, m, 0, 23, 59, 59, 999).getTime()]; };
+    const payRecOf = (ym, sid) => cf.find(e => e.type === 'payroll' && e.ym === ym && e.staffId === sid);
+    const isRepairName = n => /repair service/i.test(n || '');
+    const n0 = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+
+    function payCalc(st, ym, inp) {
+      const [ma, mb] = monthBoundsOf(ym);
+      const curRate = Number(cfg.delivWayRate) || 300;
+      const basic = n0(st.basic);
+      const attPct = [100, 50, 0].includes(Number(inp.attPct)) ? Number(inp.attPct) : 100;
+      const att = Math.round(n0(st.attAllow) * attPct / 100);
+      const kpiScore = Math.min(100, Math.max(0, n0(inp.kpiScore)));
+      const kpi = Math.round(n0(st.kpiMax) * kpiScore / 100);
+      const otHours = n0(inp.otHours);
+      const ot = Math.round(otHours * n0(st.otRate));
+      let dwRows = [], dwWays = 0, dwAmt = 0;
+      if (st.delivery) {
+        dwRows = cf.filter(e => e.type === 'deliv_way' && !e.voided && !e.paid && e.at <= mb && staffNorm(canonStaff(e.staff)) === staffNorm(st.name));
+        dwRows.forEach(w => { const c = Number(w.ways) || 1; dwWays += c; dwAmt += Number(w.amt) || c * curRate; });
+      }
+      let repBase = 0, repCnt = 0, repUnpaidBase = 0, repUnpaidCnt = 0;
+      if (n0(st.commPct) > 0) {
+        sales.filter(s => !s.voided && !isDropoffSale(s) && saleEffAt(s) >= ma && saleEffAt(s) <= mb
+          && ((s.repairById && s.repairById === st.id) || (s.repairBy && staffNorm(canonStaff(s.repairBy)) === staffNorm(st.name)))).forEach(s => {
+          const fee = s.lines.filter(l => isRepairName(l.name)).reduce((x, l) => x + amt(l), 0);
+          if (!(fee > 0)) return;
+          const parts = partsOf(s);
+          const collected = !parts.some(p => p.m === 'credit') && !(parts.some(p => p.m === 'pending') && pendingRemaining(s) > 0.5);
+          if (collected) { repBase += fee; repCnt++; } else { repUnpaidBase += fee; repUnpaidCnt++; }
+        });
+      }
+      const comm = Math.round(repBase * n0(st.commPct) / 100);
+      const extraAdd = n0(inp.extraAdd), extraDed = n0(inp.extraDed);
+      const gross = basic + att + kpi + ot + dwAmt + comm + extraAdd;
+      const advAll = cf.filter(e => e.type === 'exp' && !e.voided && e.cat === 'advance' && e.at <= mb
+        && (e.staffId === st.id || staffNorm(canonStaff(e.staff)) === staffNorm(st.name))).reduce((x, e) => x + e.amt, 0);
+      const advDone = cf.filter(e => e.type === 'payroll' && e.status === 'paid' && e.staffId === st.id && e.ym !== ym)
+        .reduce((x, e) => x + (Number(e.calc && e.calc.advDeduct) || 0), 0);
+      const advOut = Math.max(0, advAll - advDone);
+      const maxDed = Math.max(0, gross - extraDed);
+      const advDeduct = (inp.advDeduct === '' || inp.advDeduct == null) ? Math.min(advOut, maxDed) : Math.min(Math.max(0, n0(inp.advDeduct)), maxDed);
+      const net = Math.max(0, gross - extraDed - advDeduct);
+      return { basic, attPct, att, kpiScore, kpi, otHours, ot, dwRows, dwWays, dwAmt, dwRate: curRate, repBase, repCnt, repUnpaidBase, repUnpaidCnt,
+        commPct: n0(st.commPct), comm, extraAdd, extraAddNote: inp.extraAddNote || '', extraDed, extraDedNote: inp.extraDedNote || '', advOut, advDeduct, gross, net };
+    }
+
+    // ordered lines used by both the screen card and the printed slip
+    function paySlipLines(c, st) {
+      const L = [];
+      L.push(['အခြေခံလစာ', c.basic]);
+      if (n0(st.attAllow) > 0 || c.att) L.push(['ရက်မှန်ကြေး (' + c.attPct + '%)', c.att]);
+      if (n0(st.kpiMax) > 0 || c.kpi) L.push(['KPI ဘောနပ် (' + c.kpiScore + '/100)', c.kpi]);
+      if (n0(st.otRate) > 0 || c.ot) L.push(['OT (' + c.otHours + ' နာရီ × ' + money(n0(st.otRate)) + ')', c.ot]);
+      if (st.delivery || c.dwAmt) L.push(['Delivery Way (' + c.dwWays + ' ခေါက် × ' + money(c.dwRate) + ')', c.dwAmt]);
+      if (c.commPct > 0) L.push(['Repair ကော်မရှင် (' + money(c.repBase) + ' × ' + c.commPct + '%)', c.comm]);
+      if (c.extraAdd) L.push(['ထပ်ပေါင်း' + (c.extraAddNote ? ' (' + c.extraAddNote + ')' : ''), c.extraAdd]);
+      return L;
+    }
+    function payDedLines(c) {
+      const D = [];
+      if (c.extraDed) D.push(['နှုတ်ငွေ' + (c.extraDedNote ? ' (' + c.extraDedNote + ')' : ''), c.extraDed]);
+      if (c.advDeduct) D.push(['ကြိုငွေ နှုတ်', c.advDeduct]);
+      return D;
+    }
+
+    function printPayslip(st, ym, c, info) {
+      const R = $('#rcpt');
+      R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
+      const line = (a, b, cls) => h('div', { class: 'r' + (cls ? ' ' + cls : '') }, h('span', {}, a), h('span', {}, b));
+      R.replaceChildren(
+        h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
+        rc.head ? h('div', { class: 'c' }, rc.head) : '',
+        h('div', { class: 'c', style: 'font-weight:700;margin-top:4px' }, 'လစာဘောင်ချာ — ' + ym),
+        h('div', { class: 'dd' }),
+        line('ဝန်ထမ်း', st.name),
+        st.role ? line('ရာထူး', st.role) : '',
+        h('div', { class: 'dd' }),
+        ...paySlipLines(c, st).map(([a, b]) => line(a, money(b))),
+        h('div', { class: 'dd' }),
+        line('စုစုပေါင်း ရပိုင်ငွေ', money(c.gross), 'b'),
+        ...payDedLines(c).map(([a, b]) => line('− ' + a, money(b))),
+        h('div', { class: 'dd' }),
+        line('လက်ထဲရမည့် လစာ', money(c.net), 'tt'),
+        info && info.paidAt ? line('ပေးသည့်ရက် / နည်းလမ်း', dkey(info.paidAt) + ' · ' + (PAY[info.m] || info.m)) : h('div', { class: 'c', style: 'font-size:0.85em' }, '(မပေးရသေးသော ခန့်မှန်းစာရင်း)'),
+        c.advOut - c.advDeduct > 0 ? h('div', { style: 'font-size:0.85em' }, 'ကြိုငွေ ကျန်ရှိ: ' + money(c.advOut - c.advDeduct)) : '',
+        h('div', { class: 'dd' }),
+        h('div', { style: 'margin-top:14px' }, 'လက်ခံသူ လက်မှတ်: ____________'),
+        h('div', { class: 'dd' }),
+        h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
+      );
+      setTimeout(() => window.print(), 80);
+    }
+    function printPayrollSummary(ym, rows) {
+      const R = $('#rcpt');
+      R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
+      const line = (a, b, cls) => h('div', { class: 'r' + (cls ? ' ' + cls : '') }, h('span', {}, a), h('span', {}, b));
+      R.replaceChildren(
+        h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
+        h('div', { class: 'c', style: 'font-weight:700;margin-top:4px' }, 'လစာစာရင်းချုပ် — ' + ym),
+        h('div', { class: 'dd' }),
+        ...rows.map(r => line(r.name + (r.paid ? ' ✔' : ''), money(r.net))),
+        h('div', { class: 'dd' }),
+        line('ရပိုင်ငွေ စုစုပေါင်း', money(rows.reduce((x, r) => x + r.gross, 0))),
+        line('ကြိုငွေ/နှုတ်ငွေ', money(rows.reduce((x, r) => x + r.ded, 0))),
+        line('လက်ထဲပေးရမည့် စုစုပေါင်း', money(rows.reduce((x, r) => x + r.net, 0)), 'tt'),
+        h('div', { class: 'c', style: 'font-size:0.85em' }, '✔ = ပေးပြီး')
+      );
+      setTimeout(() => window.print(), 80);
+    }
+
+    function payrollBody(msg, refresh, k) {
+      payMonth = payMonth || k.slice(0, 7);
+      const ym = payMonth;
+      const monthIn = h('input', { type: 'month', value: ym, style: 'width:auto;padding:6px 10px;font-weight:700' });
+      monthIn.onchange = () => { if (monthIn.value) { payMonth = monthIn.value; refresh(); } };
+      const staffAll = staffList.filter(s => s.active !== false);
+      const ready = staffAll.filter(s => n0(s.basic) > 0);
+      const notReady = staffAll.filter(s => !(n0(s.basic) > 0));
+      const sumRows = [];
+      const summaryBox = h('div', { class: 'card' });
+      const refreshSummary = () => {
+        const tg = sumRows.reduce((x, r) => x + r.get().gross, 0), td = sumRows.reduce((x, r) => x + r.get().ded, 0), tn = sumRows.reduce((x, r) => x + r.get().net, 0);
+        summaryBox.replaceChildren(
+          h('b', {}, ym + ' လ လစာစာရင်းချုပ်'),
+          h('div', { class: 'li' }, h('span', {}, 'ရပိုင်ငွေ စုစုပေါင်း'), h('b', {}, money(tg))),
+          h('div', { class: 'li' }, h('span', {}, '− ကြိုငွေ / နှုတ်ငွေ'), h('b', {}, money(td))),
+          h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= လက်ထဲပေးရမည့် စုစုပေါင်း'), h('b', { style: 'font-size:18px;color:var(--navy)' }, money(tn))),
+          h('button', { class: 'n', style: 'margin-top:8px', onclick: () => printPayrollSummary(ym, sumRows.map(r => ({ name: r.name, paid: r.paid, ...r.get() }))) }, '🖨 စာရင်းချုပ် print')
+        );
+      };
+
+      const fld = (label, value, onIn, ph) => {
+        const inEl = h('input', { type: 'number', inputmode: 'decimal', value: value === '' || value == null ? '' : String(value), placeholder: ph || '' });
+        inEl.oninput = () => onIn(inEl.value);
+        return h('div', { style: 'flex:1;min-width:120px' }, h('small', {}, label), inEl);
+      };
+      const txt = (label, value, onIn) => {
+        const inEl = h('input', { type: 'text', value: value || '', placeholder: 'မှတ်ချက်' });
+        inEl.oninput = () => onIn(inEl.value);
+        return h('div', { style: 'flex:1;min-width:120px' }, h('small', {}, label), inEl);
+      };
+
+      const cards = ready.map(st => {
+        const rec = payRecOf(ym, st.id);
+        const paid = !!(rec && rec.status === 'paid');
+        const inp = { attPct: 100, kpiScore: '', otHours: '', extraAdd: '', extraAddNote: '', extraDed: '', extraDedNote: '', advDeduct: '', ...((rec && rec.inp) || {}) };
+        const out = h('div');
+        const cur = () => paid ? rec.calc : payCalc(st, ym, inp);
+        sumRows.push({ name: st.name, paid, get: () => { const c = cur(); return { gross: c.gross, ded: c.extraDed + c.advDeduct, net: c.net }; } });
+        const redraw = () => {
+          const c = cur();
+          out.replaceChildren(
+            ...paySlipLines(c, st).map(([a, b]) => h('div', { class: 'li' }, h('span', {}, a), h('b', {}, money(b)))),
+            h('div', { class: 'li', style: 'border-top:1px solid var(--ln)' }, h('b', {}, 'စုစုပေါင်း ရပိုင်ငွေ'), h('b', {}, money(c.gross))),
+            ...payDedLines(c).map(([a, b]) => h('div', { class: 'li' }, h('span', {}, '− ' + a), h('b', { style: 'color:var(--red)' }, money(b)))),
+            h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= လက်ထဲရမည့် လစာ'), h('b', { style: 'font-size:18px;color:var(--navy)' }, money(c.net))),
+            !paid && c.advOut > 0 ? h('small', { style: 'display:block;color:#9A4308' }, 'မနှုတ်ရသေးတဲ့ ကြိုငွေ စုစုပေါင်း ' + money(c.advOut) + (c.advOut - c.advDeduct > 0 ? ' (ဒီလ နှုတ်ပြီး ' + money(c.advOut - c.advDeduct) + ' ကျန်မယ်)' : '')) : '',
+            !paid && c.repUnpaidCnt > 0 ? h('small', { style: 'display:block;color:#9A4308' }, 'ငွေမရသေးတဲ့ Repair ' + c.repUnpaidCnt + ' ခု (' + money(c.repUnpaidBase) + ') ကို ကော်မရှင်မှာ မပါသေးပါ။') : '',
+            !paid && n0(st.kpiMax) > 0 && inp.kpiScore === '' ? h('small', { style: 'display:block;color:#B42318' }, '⚠ KPI မှတ် မထည့်ရသေးလို့ ဘောနပ် ၀ ပါ။') : ''
+          );
+          refreshSummary();
+        };
+        const attSel = h('select', {}, [['100', 'ပျက်ကွက်မရှိ (၁၀၀%)'], ['50', 'ခွင့်ယူခွင့်ပြုထား ၁ ရက် (၅၀%)'], ['0', '၂ ရက်နဲ့အထက် / ကြိုမပြောဘဲ ပျက် (၀%)']].map(([v, t]) => h('option', { value: v }, t)));
+        attSel.value = String(inp.attPct);
+        attSel.onchange = () => { inp.attPct = Number(attSel.value); redraw(); };
+        const draftObj = () => ({ id: 'payroll-' + ym + '-' + st.id, type: 'payroll', at: Date.now(), ym, staffId: st.id, staff: st.name, inp: { ...inp }, status: 'draft' });
+        const saveDraft = async () => {
+          try { await put('cf', draftObj()); await reload(); note(msg, st.name + ' ၏ ' + ym + ' လ အချက်အလက် သိမ်းပြီးပါပြီ။', 1); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+        };
+        const payNow = async () => {
+          if (!(await requireAdmin('လစာပေးခြင်း'))) return;
+          const c = payCalc(st, ym, inp);
+          if (!(c.gross > 0)) return note(msg, 'လစာ ၀ ဖြစ်နေပါတယ်။');
+          const ch = await uiPrompt(st.name + ' — ' + ym + ' လစာ လက်ထဲရမည့်ငွေ ' + money(c.net) + ' ကို ဘာနဲ့ ပေးမလဲ\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
+          const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
+          if (!pm) return;
+          const now = Date.now();
+          if (!(await guardMonthLock(now, msg))) return;
+          if (!(await uiConfirm(st.name + ' ၏ ' + ym + ' လ လစာ ' + money(c.net) + ' (' + PAY[pm] + ') ပေးပြီးကြောင်း မှတ်မလား?\n(ရပိုင်ငွေ ' + money(c.gross) + ' − နှုတ် ' + money(c.extraDed + c.advDeduct) + ')'))) return;
+          const payId = 'payroll-' + ym + '-' + st.id;
+          const expId = c.net > 0 ? uuid() : null;
+          const settleId = c.dwAmt > 0 ? uuid() : null;
+          const snap = { ...c }; delete snap.dwRows;
+          try {
+            await run('cf', 'readwrite', t => {
+              const os = t.objectStore('cf');
+              os.put({ id: payId, type: 'payroll', at: now, ym, staffId: st.id, staff: st.name, inp: { ...inp }, status: 'paid', calc: snap, m: pm, paidAt: now, expId, settleId, dwIds: c.dwRows.map(w => w.id) });
+              if (expId) os.add({ id: expId, at: now + 1, type: 'exp', desc: 'လစာ — ' + st.name + ' (' + ym + ')', cat: 'salary', amt: c.net, m: pm, staff: st.name, staffId: st.id, payrollId: payId });
+              c.dwRows.forEach(w => os.put({ ...w, paid: true, paidAt: now, settleId, payrollId: payId }));
+              if (settleId) os.add({ id: settleId, at: now, type: 'deliv_settle', staff: st.name, ways: c.dwWays, amt: c.dwAmt, m: pm, viaPayroll: true, payrollId: payId });
+            });
+            await reload(); refresh();
+          } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+        };
+        const reopen = async () => {
+          if (!(await requireAdmin('လစာ ပြန်ဖွင့်ခြင်း'))) return;
+          if (!(await guardMonthLock(rec.paidAt || Date.now(), msg))) return;
+          if (!(await uiConfirm(st.name + ' ၏ ' + ym + ' လစာပေးမှတ်တမ်းကို ပယ်ဖျက်ပြီး ပြန်ပြင်လို့ရအောင် ဖွင့်မလား?\n(စရိတ်စာရင်းထဲက လစာ၊ ရှင်းပြီးသား Delivery Way တွေ ပြန်ပေါ်လာမယ်)'))) return;
+          const now = Date.now();
+          try {
+            await run('cf', 'readwrite', t => {
+              const os = t.objectStore('cf');
+              os.put({ ...rec, status: 'draft', at: now, paidAt: null, expId: null, settleId: null, dwIds: [], calc: null, m: null });
+              if (rec.expId) { const ex = cf.find(x => x.id === rec.expId); if (ex) os.put({ ...ex, voided: true, voidedAt: now }); }
+              (rec.dwIds || []).forEach(id => { const w = cf.find(x => x.id === id); if (w) { const nw = { ...w, paid: false }; delete nw.paidAt; delete nw.settleId; delete nw.payrollId; os.put(nw); } });
+              if (rec.settleId) { const sr = cf.find(x => x.id === rec.settleId); if (sr) os.put({ ...sr, voided: true, voidedAt: now }); }
+            });
+            await reload(); refresh();
+          } catch (e) { note(msg, 'မပြန်ဖွင့်နိုင်ပါ: ' + (e && e.message || e)); }
+        };
+        redraw();
+        return h('div', { class: 'card', style: 'border:2px solid ' + (paid ? 'var(--ok)' : 'var(--navy)') },
+          h('div', { style: 'display:flex;justify-content:space-between;align-items:center' },
+            h('b', { style: 'font-size:16px' }, st.name + (st.role ? ' · ' + st.role : '')),
+            paid ? h('span', { class: 'tag ok' }, 'ပေးပြီး ' + dkey(rec.paidAt) + ' · ' + (PAY[rec.m] || rec.m)) : h('span', { class: 'tag' }, 'မပေးရသေး')),
+          ...(paid ? [] : [
+            h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:6px' },
+              h('div', { style: 'flex:1;min-width:200px' }, h('small', {}, 'ရက်မှန်ကြေး'), attSel),
+              fld('KPI မှတ် (၀–၁၀၀)', inp.kpiScore, v => { inp.kpiScore = v; redraw(); }, '၁၀၀'),
+              fld('OT နာရီ', inp.otHours, v => { inp.otHours = v; redraw(); }, '၀')),
+            h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:6px' },
+              fld('ထပ်ပေါင်းငွေ', inp.extraAdd, v => { inp.extraAdd = v; redraw(); }),
+              txt('ထပ်ပေါင်း အကြောင်း', inp.extraAddNote, v => { inp.extraAddNote = v; redraw(); })),
+            h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:6px' },
+              fld('နှုတ်ငွေ (ပျက်စီး/လိုငွေ စသည်)', inp.extraDed, v => { inp.extraDed = v; redraw(); }),
+              txt('နှုတ်ငွေ အကြောင်း', inp.extraDedNote, v => { inp.extraDedNote = v; redraw(); }),
+              fld('ကြိုငွေ နှုတ်မယ့်ပမာဏ (ဗလာ=အလိုအလျောက်)', inp.advDeduct, v => { inp.advDeduct = v; redraw(); }))
+          ]),
+          h('div', { style: 'margin-top:8px' }, out),
+          h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:8px' },
+            ...(paid
+              ? [h('button', { class: 'n', onclick: () => printPayslip(st, ym, rec.calc, rec) }, '🖨 လစာဘောင်ချာ print'), h('button', { class: 'g', onclick: reopen }, 'ပယ်ဖျက်ပြီး ပြန်ပြင်မည်')]
+              : [h('button', { class: 'n', onclick: saveDraft }, '💾 သိမ်းမည်'), h('button', { class: 'n', onclick: () => printPayslip(st, ym, payCalc(st, ym, inp), null) }, '🖨 Print'), h('button', { class: 'o', onclick: payNow }, '✔ လစာပေးမည်')]))
+        );
+      });
+
+      refreshSummary();
+      return [
+        h('div', { class: 'card' }, h('b', {}, 'လစာစာရင်း'), h('div', { style: 'margin-top:6px' }, monthIn)),
+        ready.length ? summaryBox : '',
+        ...cards,
+        notReady.length ? h('div', { class: 'card' }, h('b', {}, 'လစာ မသတ်မှတ်ရသေးတဲ့ ဝန်ထမ်း'), h('small', { style: 'display:block' }, notReady.map(s => s.name).join(', ') + ' — "ဒေတာ" tab → ဝန်ထမ်းစာရင်း မှာ "လစာသတ်မှတ်" နှိပ်ပြီး ထည့်ပါ။')) : '',
+        !staffList.length ? h('div', { class: 'card' }, h('small', {}, 'ဝန်ထမ်းစာရင်း မရှိသေးပါ။ "ဒေတာ" tab မှာ အရင်ထည့်ပါ။')) : ''
+      ];
+    }
+
     function viewReport(k, tb) {
       k = k || dkey(Date.now());
       if (tb) repTab = tb;
@@ -5021,11 +5305,11 @@
 
       const row = (l, v, c) => h('div', { class: 'li' }, h('span', {}, l), h('b', { style: c ? 'color:' + c : '' }, v));
       const tr = (c1, c2, c3, c4, cls) => h('div', { class: 'tr' + (cls ? ' ' + cls : '') }, h('span', {}, ...(Array.isArray(c1) ? c1 : [c1])), h('span', {}, c2), h('span', {}, c3), h('span', {}, c4));
-      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8], [leadCfg.title, 9]].map(([t, i]) => h('button', {
+      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8], [leadCfg.title, 9], ['လစာစာရင်း', 10]].map(([t, i]) => h('button', {
         class: i === repTab ? '' : 'n',
         style: 'padding:9px 4px;font-size:12px',
         onclick: async () => {
-          if ([2, 5, 6, 7].includes(i) && !(await requireAdmin(t + ' ကြည့်ရှုခြင်း'))) return;
+          if ([2, 5, 6, 7, 10].includes(i) && !(await requireAdmin(t + ' ကြည့်ရှုခြင်း'))) return;
           viewReport(k, i);
         }
       }, t)));
@@ -5078,15 +5362,16 @@
         const expGroup = e => {
           if (e.cat === 'savings') return 'sav';
           if (e.cat === 'advance') return 'adv';
+          if (e.cat === 'salary') return 'sal';
           if (e.cat === 'chawsuwai') return 'chaw';
           if (e.cat === 'factory' || e.isO2Factory || e.isO2Own) return 'fac';
           if (e.isRentPayment || /ဆိုင်လခ|rent/i.test(e.desc || '')) return 'rent';
           return 'op';
         };
-        const EXG = { op: 'ပုံမှန်သုံးစရိတ်', adv: 'ဝန်ထမ်းကြိုငွေ', rent: 'ဆိုင်လခ', fac: 'O2 စက်ရုံ / ကုန်ဝယ်ပေးငွေ', sav: 'စုငွေ (Savings)', chaw: 'Chaw Su Wai ယခင်မှတ်တမ်း' };
+        const EXG = { op: 'ပုံမှန်သုံးစရိတ်', adv: 'ဝန်ထမ်းကြိုငွေ', sal: 'ဝန်ထမ်းလစာ', rent: 'ဆိုင်လခ', fac: 'O2 စက်ရုံ / ကုန်ဝယ်ပေးငွေ', sav: 'စုငွေ (Savings)', chaw: 'Chaw Su Wai ယခင်မှတ်တမ်း' };
         const grpBy = { cash: {}, kpay: {}, wave: {}, aya: {} }, grpAll = {};
         ed.forEach(e => { const g = expGroup(e); grpAll[g] = (grpAll[g] || 0) + e.amt; if (grpBy[e.m]) grpBy[e.m][g] = (grpBy[e.m][g] || 0) + e.amt; });
-        const expRows = src => ['op', 'adv', 'rent', 'fac', 'sav', 'chaw'].filter(g => g === 'op' || (src[g] || 0) > 0)
+        const expRows = src => ['op', 'adv', 'sal', 'rent', 'fac', 'sav', 'chaw'].filter(g => g === 'op' || (src[g] || 0) > 0)
           .map(g => row('− ' + EXG[g], money(src[g] || 0), (g === 'fac' || g === 'sav') ? 'var(--red)' : ''));
         // A count only means something if nothing was entered after it was taken.
         const countRow = (m, cl, ex) => {
@@ -5524,6 +5809,8 @@
             undoBtn
           )
         ];
+      } else if (repTab === 10) {
+        body = payrollBody(msg, () => viewReport(k, 10), k);
       } else if (repTab === 8) {
         const curRate = Number(cfg.delivWayRate) || 300;
         const rateIn = h('input', { type: 'number', inputmode: 'numeric', min: '0', value: String(curRate), style: 'max-width:160px' });
