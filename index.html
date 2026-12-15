@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev10</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev11</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -2017,9 +2017,10 @@
         const gasRefundToday = cf.filter(e => e.type === 'gas_ret' && !e.voided && e.at >= t0 && e.m === 'cash').reduce((a, e) => a + e.amt, 0);
 
         // Keep sales revenue and later debt/COD/invoice collections visually separate.
+        // v24-s67-dev11: ရောင်းရငွေ per payment method = today's sales + Invoice/COD receipts (same method).
         const row = k => h('div', { class: 'li' },
           h('span', {}, PAY[k]),
-          h('b', {}, money(pin[k]))
+          h('b', {}, money(pin[k] + invoiceCol[k] + codCol[k]))
         );
         const debtCollectedTotal = Object.values(debtCol).reduce((a, n) => a + n, 0);
         const unallocatedDebtCollectedTotal = Object.values(unallocatedDebtCol).reduce((a, n) => a + n, 0);
@@ -2054,12 +2055,9 @@
           h('div', { class: 'card' },
             row('cash'), row('kpay'), row('wave'), row('aya'),
             h('div', { class: 'li' }, h('span', {}, 'ယနေ့ ကြွေးကျန် (ယနေ့ရောင်းချမှု)'), h('b', {}, money(todayCreditOutstanding))),
-            h('div', { class: 'li' }, h('span', {}, 'လက်ရှိ ကြွေးကျန် (ဖောက်သည်အားလုံး)'), h('b', { style: 'color:var(--red)' }, money(outstandingAllCustomers))),
             by.pending > 0 ? h('div', { class: 'li' }, h('span', {}, 'COD / Invoice မရသေးသောငွေ'), h('b', { style: 'color:var(--red)' }, money(by.pending))) : '',
             h('div', { class: 'li' }, h('span', {}, 'FOC (လှူ/လက်ဆောင်)'), h('b', {}, focN + ' ခု')),
             h('div', { class: 'li' }, h('span', {}, 'ကြွေးကောက်'), h('b', {}, money(debtCollectedTotal))),
-            codCollectedTotal ? h('div', { class: 'li' }, h('span', {}, 'COD ကောက်ခံငွေ'), h('b', {}, money(codCollectedTotal))) : '',
-            invoiceCollectedTotal ? h('div', { class: 'li' }, h('span', {}, 'Invoice ငွေလက်ခံ'), h('b', {}, money(invoiceCollectedTotal))) : '',
             h('div', { class: 'li' }, h('span', {}, 'ဆိုင်ထဲ ငွေသားဝင် (အသားတင်)'), h('b', {}, money(pin.cash + col.cash - gasRefundToday)))
           ),
           h('div', { class: 'card' }, ts.length ? ts.map(s => {
@@ -3633,7 +3631,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev10 (simple cash / online statements)';
+    const APP_VER = 'v24-s67-dev11 (cash book table, simple today sales)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5493,7 +5491,106 @@
           h('small', {}, 'Online ထဲက: ' + onTypes.join(' · ')),
           h('div', { class: 'li' }, h('b', {}, '= စုစုပေါင်း'), h('b', { style: 'font-size:18px;color:' + (clo < 0 ? 'var(--red)' : 'var(--ok)') }, money(clo)))
         );
+        // v24-s67-dev11: month table in the same layout as Chaw Su Wai's paper cash book:
+        // ရက်စွဲ | အဖွင့် | ဝင်ငွေ | ရောင်းရငွေ | ထွက်ငွေ | လက်ကျန် | မှတ်ချက်, each split ငွေသား / Online.
+        // ရောင်းရငွေ = sales + Invoice/COD receipts; ဝင်ငွေ = debt repayment, loans in, other receipts, transfers received;
+        // ထွက်ငွေ = expenses, purchases, refunds, loan repayment, transfers sent.
+        const monthKey = k.slice(0, 7);
+        const nDaysM = new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)), 0).getDate();
+        const todayKey = dkey(Date.now());
+        const lastDayM = monthKey === todayKey.slice(0, 7) ? Number(todayKey.slice(8, 10)) : (monthKey < todayKey.slice(0, 7) ? nDaysM : 0);
+        const zM = () => ({ cash: 0, kpay: 0, wave: 0, aya: 0 });
+        const walletOpenAt = dk => { const a2 = dbounds(dk)[0]; return cf.filter(e => e.type === 'xfer' && !e.voided && e.at < a2).reduce((sm, e) => sm + (e.to === 'wallet_cash' ? Number(e.amt) || 0 : 0) - (e.from === 'wallet_cash' ? Number(e.amt) || 0 : 0), 0); };
+        const dayCash = dk => {
+          const [a2, b2] = dbounds(dk);
+          const inR = t => t >= a2 && t <= b2;
+          const sal = zM(), inc = zM(), out = zM();
+          sales.forEach(s => { if (s.voided || isDropoffSale(s)) return; if (inR(partTime(s))) partsOf(s).forEach(x => { if (x.m in sal) sal[x.m] += Number(x.a) || 0; }); });
+          sales.filter(s => !s.voided).forEach(s => {
+            (s.dropoffReturns || []).forEach(r => { if (inR(r.at)) (r.parts || []).forEach(x => { if (x.m in sal) sal[x.m] += Number(x.a) || 0; }); });
+            (s.collections || []).forEach(c => { if (inR(c.at)) (c.parts || []).forEach(x => { if (x.m in sal) sal[x.m] += Number(x.a) || 0; }); });
+          });
+          pays.forEach(x => { if (inR(x.at) && x.method in inc) inc[x.method] += Number(x.amount) || 0; });
+          exps().forEach(e => { if (inR(e.at) && e.m in out) out[e.m] += Number(e.amt) || 0; });
+          invBuys().forEach(e => { if (inR(e.at) && e.m in out) out[e.m] += Number(e.amt) || 0; });
+          cf.forEach(e => {
+            if (e.voided) return;
+            const amtE = Number(e.amt) || 0;
+            if (e.type === 'cyl_comp' && e.kind === 'pay' && inR(e.at) && e.m in inc) inc[e.m] += amtE;
+            else if (e.type === 'fac_refund' && inR(e.at) && e.m in inc) inc[e.m] += amtE;
+            else if (e.type === 'loan') {
+              if (inR(e.at) && e.m in inc) inc[e.m] += amtE;
+              if (e.repaid && inR(e.repaidAt) && e.repaidMethod in out) out[e.repaidMethod] += amtE;
+            } else if (e.type === 'gas_ret' && inR(e.at) && e.m in out) out[e.m] += amtE;
+            else if (e.type === 'o2_rent') {
+              if (inR(e.at) && e.m in inc && (e.deposit || 0) > 0) inc[e.m] += e.deposit;
+              if (e.returned && inR(e.returnedAt) && e.retMethod in out) {
+                if ((e.refund || 0) > 0) out[e.retMethod] += e.refund;
+                else if ((e.refund || 0) < 0) inc[e.retMethod] += Math.abs(e.refund);
+              }
+            }
+          });
+          const xs = cf.filter(e => e.type === 'xfer' && !e.voided && inR(e.at));
+          const xsum = fn => xs.filter(fn).reduce((sm, e) => sm + (Number(e.amt) || 0), 0);
+          const sm = (o, ms) => ms.reduce((x, m) => x + o[m], 0);
+          return {
+            cs: sm(sal, ['cash']), ci: sm(inc, ['cash']) + xsum(e => isCashSet(e.to) && !isCashSet(e.from)), co: sm(out, ['cash']) + xsum(e => isCashSet(e.from) && !isCashSet(e.to)),
+            os: sm(sal, ONL), oi: sm(inc, ONL) + xsum(e => ONL.includes(e.to) && !ONL.includes(e.from)), oo: sm(out, ONL) + xsum(e => ONL.includes(e.from) && !ONL.includes(e.to))
+          };
+        };
+        const noteOf = dk => { const r = cf.filter(e => e.type === 'daynote' && e.date === dk).sort((x, y) => y.at - x.at)[0]; return r ? r.text : ''; };
+        const mRows = []; let prevM = null;
+        for (let d = 1; d <= lastDayM; d++) {
+          const dk = monthKey + '-' + String(d).padStart(2, '0');
+          const f = dayCash(dk);
+          let oC = null, oO = null, gapC = 0, gapO = 0;
+          const oc0 = opening('cash', dk);
+          if (oc0 !== null) { oC = oc0 + walletOpenAt(dk); if (prevM && prevM.clC !== null) gapC = oC - prevM.clC; } else if (prevM) oC = prevM.clC;
+          const ol = ONL.map(m => opening(m, dk));
+          if (ol[0] !== null) { oO = ol.reduce((x, v) => x + (v || 0), 0); if (prevM && prevM.clO !== null) gapO = oO - prevM.clO; } else if (prevM) oO = prevM.clO;
+          const clC = oC === null ? null : oC + f.cs + f.ci - f.co;
+          const clO = oO === null ? null : oO + f.os + f.oi - f.oo;
+          const r = { dk, d, oC, oO, f, clC, clO, gapC, gapO, note: noteOf(dk) };
+          mRows.push(r); prevM = r;
+        }
+        const fmM = v => v === null ? '—' : (Math.abs(v) < 0.5 ? '0' : Math.round(v).toLocaleString('en-US'));
+        const tdS = 'padding:4px 6px;text-align:right;white-space:nowrap;border:1px solid var(--line);';
+        const thS = 'padding:4px 6px;background:var(--navy);color:#fff;border:1px solid var(--line);white-space:nowrap;font-weight:700;';
+        const gapTag = g => Math.abs(g) > 0.5 ? h('div', { style: 'font-size:10px;color:var(--red)' }, '⚠ ' + (g > 0 ? '+' : '') + Math.round(g).toLocaleString('en-US')) : '';
+        const sumF = key => mRows.reduce((x, r) => x + r.f[key], 0);
+        const mTable = h('table', { style: 'border-collapse:collapse;font-size:12px;min-width:900px' },
+          h('thead', {},
+            h('tr', {}, h('th', { rowspan: '2', style: thS + 'position:sticky;left:0;z-index:2' }, 'ရက်စွဲ'), h('th', { colspan: '2', style: thS }, 'ငွေစာရင်းအဖွင့်'), h('th', { colspan: '2', style: thS }, 'ဝင်ငွေ'), h('th', { colspan: '2', style: thS }, 'ရောင်းရငွေ'), h('th', { colspan: '2', style: thS }, 'ထွက်ငွေ'), h('th', { colspan: '2', style: thS }, 'လက်ကျန်ငွေ'), h('th', { rowspan: '2', style: thS }, 'မှတ်ချက်')),
+            h('tr', {}, ...[0, 1, 2, 3, 4].flatMap(() => [h('th', { style: thS }, 'ငွေသား'), h('th', { style: thS }, 'Online')]))),
+          h('tbody', {},
+            ...mRows.map(r => h('tr', { style: 'cursor:pointer;' + (r.dk === k ? 'background:#fff4d6' : ''), onclick: () => viewReport(r.dk) },
+              h('td', { style: tdS + 'position:sticky;left:0;background:#f4f6fb;font-weight:700;text-align:center' }, String(r.d)),
+              h('td', { style: tdS }, fmM(r.oC), gapTag(r.gapC)), h('td', { style: tdS }, fmM(r.oO), gapTag(r.gapO)),
+              h('td', { style: tdS }, fmM(r.f.ci)), h('td', { style: tdS }, fmM(r.f.oi)),
+              h('td', { style: tdS }, fmM(r.f.cs)), h('td', { style: tdS }, fmM(r.f.os)),
+              h('td', { style: tdS }, fmM(r.f.co)), h('td', { style: tdS }, fmM(r.f.oo)),
+              h('td', { style: tdS + 'font-weight:700' }, fmM(r.clC)), h('td', { style: tdS + 'font-weight:700' }, fmM(r.clO)),
+              h('td', { style: 'padding:4px 6px;border:1px solid var(--line);min-width:120px;font-size:11px' }, r.note))),
+            mRows.length ? h('tr', { style: 'background:#eef1f8;font-weight:700' },
+              h('td', { style: tdS + 'position:sticky;left:0;background:#eef1f8;text-align:center' }, 'စုစုပေါင်း'),
+              h('td', { style: tdS }, fmM(mRows[0].oC)), h('td', { style: tdS }, fmM(mRows[0].oO)),
+              h('td', { style: tdS }, fmM(sumF('ci'))), h('td', { style: tdS }, fmM(sumF('oi'))),
+              h('td', { style: tdS }, fmM(sumF('cs'))), h('td', { style: tdS }, fmM(sumF('os'))),
+              h('td', { style: tdS }, fmM(sumF('co'))), h('td', { style: tdS }, fmM(sumF('oo'))),
+              h('td', { style: tdS }, fmM(mRows[mRows.length - 1].clC)), h('td', { style: tdS }, fmM(mRows[mRows.length - 1].clO)),
+              h('td', { style: tdS }, '')) : ''));
+        const monthCard = h('div', { class: 'card' },
+          h('b', {}, 'ငွေစာရင်း ဇယား — ' + monthKey),
+          h('small', { style: 'display:block;margin:2px 0 6px' }, 'ဘေးတိုက် ပွတ်ဆွဲကြည့်ပါ။ ရက်စွဲကို နှိပ်ရင် အဲ့ဒီရက် အသေးစိတ် အောက်မှာ ပေါ်မယ်။ ⚠ = ယခင်ရက် လက်ကျန်နဲ့ အဖွင့်ငွေ ကွာနေတာ။'),
+          mRows.length ? h('div', { style: 'overflow-x:auto;-webkit-overflow-scrolling:touch' }, mTable) : h('small', {}, 'ဒီလမှာ ပြစရာ ရက်မရှိသေးပါ။'));
+        const noteIn = h('input', { type: 'text', value: noteOf(k), placeholder: 'ဥပမာ - အံဆွဲ ကွာ၊ ကြိုငွေ…', style: 'width:100%' });
+        const noteCard = h('div', { class: 'card' },
+          h('b', {}, 'မှတ်ချက် — ' + k), noteIn,
+          h('button', { class: 'n', style: 'margin-top:6px', onclick: async () => { try { await add('cf', { id: uuid(), at: Date.now(), type: 'daynote', date: k, text: noteIn.value.trim() }); await reload(); viewReport(k); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); } } }, 'မှတ်ချက် သိမ်းမည်'));
         body = [
+          monthCard,
+          noteCard,
+          h('h3', {}, 'ရက် ' + k + ' အသေးစိတ်'),
           sumCard,
           cashS.node,
           onlS.node,
