@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev11</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev12</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3631,7 +3631,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev11 (cash book table, simple today sales)';
+    const APP_VER = 'v24-s67-dev12 (cash book: cash / online tables)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4971,6 +4971,7 @@
     }
 
     let repTab = 1;
+    let cbView = 'cash'; // cash-book table shown in the cash account tab: 'cash' | 'online'
     let repMonth = null;
     // =========================================================================
     // v24-s67-dev9: PAYROLL (monthly pay per staff member, pay slips)
@@ -5557,31 +5558,35 @@
         const tdS = 'padding:4px 6px;text-align:right;white-space:nowrap;border:1px solid var(--line);';
         const thS = 'padding:4px 6px;background:var(--navy);color:#fff;border:1px solid var(--line);white-space:nowrap;font-weight:700;';
         const gapTag = g => Math.abs(g) > 0.5 ? h('div', { style: 'font-size:10px;color:var(--red)' }, '⚠ ' + (g > 0 ? '+' : '') + Math.round(g).toLocaleString('en-US')) : '';
+        // v24-s67-dev12: one table at a time (ငွေသား or Online), 7 columns so it fits the phone screen.
+        const sel = cbView === 'online' ? { o: 'oO', cl: 'clO', gap: 'gapO', i: 'oi', s: 'os', x: 'oo' } : { o: 'oC', cl: 'clC', gap: 'gapC', i: 'ci', s: 'cs', x: 'co' };
         const sumF = key => mRows.reduce((x, r) => x + r.f[key], 0);
-        const mTable = h('table', { style: 'border-collapse:collapse;font-size:12px;min-width:900px' },
-          h('thead', {},
-            h('tr', {}, h('th', { rowspan: '2', style: thS + 'position:sticky;left:0;z-index:2' }, 'ရက်စွဲ'), h('th', { colspan: '2', style: thS }, 'ငွေစာရင်းအဖွင့်'), h('th', { colspan: '2', style: thS }, 'ဝင်ငွေ'), h('th', { colspan: '2', style: thS }, 'ရောင်းရငွေ'), h('th', { colspan: '2', style: thS }, 'ထွက်ငွေ'), h('th', { colspan: '2', style: thS }, 'လက်ကျန်ငွေ'), h('th', { rowspan: '2', style: thS }, 'မှတ်ချက်')),
-            h('tr', {}, ...[0, 1, 2, 3, 4].flatMap(() => [h('th', { style: thS }, 'ငွေသား'), h('th', { style: thS }, 'Online')]))),
+        const mTable = h('table', { style: 'border-collapse:collapse;font-size:12px;width:100%;min-width:560px' },
+          h('thead', {}, h('tr', {}, ...['ရက်စွဲ', 'အဖွင့်', 'ဝင်ငွေ', 'ရောင်းရငွေ', 'ထွက်ငွေ', 'လက်ကျန်', 'မှတ်ချက်'].map((t, i) => h('th', { style: thS + (i === 0 ? 'position:sticky;left:0;z-index:2' : '') }, t)))),
           h('tbody', {},
             ...mRows.map(r => h('tr', { style: 'cursor:pointer;' + (r.dk === k ? 'background:#fff4d6' : ''), onclick: () => viewReport(r.dk) },
               h('td', { style: tdS + 'position:sticky;left:0;background:#f4f6fb;font-weight:700;text-align:center' }, String(r.d)),
-              h('td', { style: tdS }, fmM(r.oC), gapTag(r.gapC)), h('td', { style: tdS }, fmM(r.oO), gapTag(r.gapO)),
-              h('td', { style: tdS }, fmM(r.f.ci)), h('td', { style: tdS }, fmM(r.f.oi)),
-              h('td', { style: tdS }, fmM(r.f.cs)), h('td', { style: tdS }, fmM(r.f.os)),
-              h('td', { style: tdS }, fmM(r.f.co)), h('td', { style: tdS }, fmM(r.f.oo)),
-              h('td', { style: tdS + 'font-weight:700' }, fmM(r.clC)), h('td', { style: tdS + 'font-weight:700' }, fmM(r.clO)),
-              h('td', { style: 'padding:4px 6px;border:1px solid var(--line);min-width:120px;font-size:11px' }, r.note))),
+              h('td', { style: tdS }, fmM(r[sel.o]), gapTag(r[sel.gap])),
+              h('td', { style: tdS }, fmM(r.f[sel.i])),
+              h('td', { style: tdS }, fmM(r.f[sel.s])),
+              h('td', { style: tdS }, fmM(r.f[sel.x])),
+              h('td', { style: tdS + 'font-weight:700' }, fmM(r[sel.cl])),
+              h('td', { style: 'padding:4px 6px;border:1px solid var(--line);min-width:110px;font-size:11px' }, r.note))),
             mRows.length ? h('tr', { style: 'background:#eef1f8;font-weight:700' },
               h('td', { style: tdS + 'position:sticky;left:0;background:#eef1f8;text-align:center' }, 'စုစုပေါင်း'),
-              h('td', { style: tdS }, fmM(mRows[0].oC)), h('td', { style: tdS }, fmM(mRows[0].oO)),
-              h('td', { style: tdS }, fmM(sumF('ci'))), h('td', { style: tdS }, fmM(sumF('oi'))),
-              h('td', { style: tdS }, fmM(sumF('cs'))), h('td', { style: tdS }, fmM(sumF('os'))),
-              h('td', { style: tdS }, fmM(sumF('co'))), h('td', { style: tdS }, fmM(sumF('oo'))),
-              h('td', { style: tdS }, fmM(mRows[mRows.length - 1].clC)), h('td', { style: tdS }, fmM(mRows[mRows.length - 1].clO)),
+              h('td', { style: tdS }, fmM(mRows[0][sel.o])),
+              h('td', { style: tdS }, fmM(sumF(sel.i))),
+              h('td', { style: tdS }, fmM(sumF(sel.s))),
+              h('td', { style: tdS }, fmM(sumF(sel.x))),
+              h('td', { style: tdS }, fmM(mRows[mRows.length - 1][sel.cl])),
               h('td', { style: tdS }, '')) : ''));
+        const cbToggle = h('div', { class: 'row', style: 'margin:6px 0' },
+          h('button', { class: cbView === 'cash' ? '' : 'n', style: 'padding:9px 4px', onclick: () => { cbView = 'cash'; viewReport(k); } }, 'ငွေသား'),
+          h('button', { class: cbView === 'online' ? '' : 'n', style: 'padding:9px 4px', onclick: () => { cbView = 'online'; viewReport(k); } }, 'Online (KPay/Wave/AyA)'));
         const monthCard = h('div', { class: 'card' },
           h('b', {}, 'ငွေစာရင်း ဇယား — ' + monthKey),
-          h('small', { style: 'display:block;margin:2px 0 6px' }, 'ဘေးတိုက် ပွတ်ဆွဲကြည့်ပါ။ ရက်စွဲကို နှိပ်ရင် အဲ့ဒီရက် အသေးစိတ် အောက်မှာ ပေါ်မယ်။ ⚠ = ယခင်ရက် လက်ကျန်နဲ့ အဖွင့်ငွေ ကွာနေတာ။'),
+          h('small', { style: 'display:block;margin:2px 0 6px' }, 'ရက်စွဲကို နှိပ်ရင် အဲ့ဒီရက် အသေးစိတ် အောက်မှာ ပေါ်မယ်။ ⚠ = ယခင်ရက် လက်ကျန်နဲ့ အဖွင့်ငွေ ကွာနေတာ။'),
+          cbToggle,
           mRows.length ? h('div', { style: 'overflow-x:auto;-webkit-overflow-scrolling:touch' }, mTable) : h('small', {}, 'ဒီလမှာ ပြစရာ ရက်မရှိသေးပါ။'));
         const noteIn = h('input', { type: 'text', value: noteOf(k), placeholder: 'ဥပမာ - အံဆွဲ ကွာ၊ ကြိုငွေ…', style: 'width:100%' });
         const noteCard = h('div', { class: 'card' },
