@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev16</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev17</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -596,7 +596,43 @@
     const canonStaff = name => { const s = findStaff(name); return s ? s.name : String(name || '').trim(); };
     let leadCfg = { title: 'ရှယ်ယာစာရင်း', a: 'ပါတနာ ၁', b: 'ချောစု', aPct: 50 };
 
+    // v24-s67-dev17: remember cylinder changes per sale and undo them when the sale is voided
+    const cylUndoOf = ov => {
+      const added = ov.added.map(x => x.c.id);
+      const reopen = ov.ops.filter(o => o.k === 'put' && o.obj.closed && !added.includes(o.obj.id)).map(o => ({ id: o.obj.id, st: o.st }));
+      return reopen.length || added.length ? { cylUndo: { reopen, added } } : {};
+    };
+    const healCyl = async () => {
+      const raw = await all('sales');
+      const todo = raw.filter(s => s.voided && s.cylUndo && !s.cylUndoDone);
+      if (!todo.length) return;
+      const cyls = {};
+      (await all('gasEv')).forEach(c => cyls[c.id] = { c, st: 'gasEv' });
+      (await all('stk')).forEach(c => cyls[c.id] = { c, st: 'stk' });
+      const used = id => raw.some(s => !s.voided && s.lines.some(l => [...(l.alloc || []), ...(l.o2alloc || [])].some(a => a.cyl === id)));
+      const now = Date.now();
+      await run(['sales', 'gasEv', 'stk'], 'readwrite', t => {
+        todo.forEach(s => {
+          s.cylUndo.reopen.forEach(r => {
+            const x = cyls[r.id];
+            if (!x || !x.c.closed) return;
+            x.c = { ...x.c, closed: false, gain: 0, reopenedAt: now };
+            delete x.c.closedAt; delete x.c.leftover;
+            t.objectStore(x.st).put(x.c);
+          });
+          s.cylUndo.added.forEach(id => {
+            const x = cyls[id];
+            if (!x || used(id)) return;
+            x.c = { ...x.c, voided: true, voidedAt: now };
+            t.objectStore(x.st).put(x.c);
+          });
+          t.objectStore('sales').put({ ...s, cylUndoDone: true });
+        });
+      });
+    };
+
     const reload = async () => {
+      await healCyl();
       products = (await all('products')).filter(p => !p.voided).sort((a, b) => a.name.localeCompare(b.name));
       const allSalesRaw = (await all('sales')).sort((a, b) => b.at - a.at);
       sales = allSalesRaw.filter(x => !x.lead);
@@ -635,7 +671,7 @@
     const recTimestamp = (store, r) => {
       if (!r || typeof r !== 'object') return 0;
       if (store === 'meta') return Number(r.at || 0);
-      return Number(r.voidedAt || r.returnedAt || r.repaidAt || r.paidAt || r.closedAt || r.at || 0);
+      return Math.max(Number(r.reopenedAt || 0), Number(r.voidedAt || r.returnedAt || r.repaidAt || r.paidAt || r.closedAt || r.at || 0));
     };
 
     async function buildSyncPayload() {
@@ -921,7 +957,7 @@
       return Array.from(names.values()).sort((a, b) => a.localeCompare(b));
     };
 
-    function pickAgentModal(title, subtitle, allowNeg = false) {
+    function pickAgentModal(title, subtitle, allowNeg = false, opened = {}) {
       return new Promise(res => {
         const bg = h('div', { class: 'modal-bg' });
         const agSt = agentStats();
@@ -930,7 +966,7 @@
           subtitle ? h('div', { class: 'msg', style: 'background:#FFF3E8;color:#9A4308;margin:8px 0' }, subtitle) : '',
           h('label', {}, 'နောက်ထပ် ဖွင့်သုံးမယ့် ကိုယ်စားလှယ်အိုး ရွေးပါ'),
           ...Object.keys(AGENTS).map(k => {
-            const s = agSt[k];
+            const s = { ...agSt[k], full: agSt[k].full - (opened[k] || 0) };
             return h('button', {
               class: 'n',
               style: 'width:100%;margin-top:8px;padding:12px;text-align:left;display:flex;justify-content:space-between;align-items:center;font-weight:700',
@@ -969,7 +1005,6 @@
       let need = gas ? l.gasViss : l.o2use;
       const al = [];
 
-      let autoAg = null, autoSplit = false;
       for (let g = 0; g < 15 && need > 1e-9; g++) {
         const L = live(), c = L[0];
         if (!c) { if (gas) await uiAlert('⚠ အိုးမရှိတော့လို့ ' + F(need) + ' viss ကို အိုးတစ်လုံးမှ မနှုတ်နိုင်ပါ။ Gas စာရင်းမှာ အိုးဖွင့်ပြီးမှ ပြန်စစ်ပါ။'); al.push({ cyl: null, viss: need }); need = 0; break; }
@@ -986,13 +1021,12 @@
         if (gas) {
           if (nx) {
             const nextC = L[1];
-            const ok = autoSplit ? true : await uiConfirm(
+            const ok = await uiConfirm(
               GL[c.role] + ' (' + (c.agent || 'TT Gas') + ') ကျန် ' + F(use) + ' viss ပဲ ရှိတော့ပါတယ်။\n\n' +
               '• လက်ရှိအိုးထဲက ကျန် ' + F(use) + ' viss ကို အရင်ကုန်အောင်နှုတ်ပြီး ' + (c.isOwnCanTransfer ? 'ပိတ်လိုက်ပါမယ်။\n' : 'အခွံစာရင်းထဲ ထည့်ပါမယ်။\n') +
               '• လိုအပ်နေတဲ့ ' + F(need - use) + ' viss ကို ဆက်သုံးမယ့်အိုး (' + (nextC.agent || '') + ') ကနေ ဆက်နှုတ်ပါမယ်။',
               'အိုးလဲပြီး ခွဲနှုတ်မည်', 'အိုးမလဲဘဲ ဆက်နှုတ်မည်'
             );
-            if (ok) autoSplit = true;
             if (!ok) {
               if (need - use > 5) { await uiAlert('ကျန်တာ ' + F(need - use) + ' viss များလို့ အနုတ်နဲ့ မနှုတ်နိုင်ပါ။ အိုးလဲပြီး ခွဲနှုတ်ပါ။'); throw new Error('CANCELLED'); }
               al.push({ cyl: c.id, viss: need, agent: c.agent || null, buyBackRate: c.buyBackRate || null });
@@ -1015,9 +1049,10 @@
               '• ကျန် ' + F(need - use) + ' viss ကို အောက်ကရွေးမယ့် အိုးအသစ်ကနေ နှုတ်ပါမယ်။' +
               (gs <= 0 ? '\n(သတိ: Ground Stock မှာ အပြည့်အိုး မကျန်တော့ပါ)' : '');
             const bigShort = (need - use) > 5;
-            const planTxt = (need - use > 28.5) ? '\n• ကျန် ' + F(need - use) + ' viss အတွက် အိုးအသစ် ခန့်မှန်း ' + Math.ceil((need - use) / 28.5) + ' လုံး လိုမယ် — ရွေးလိုက်တဲ့ ကိုယ်စားလှယ်ကို ကျန်အိုးအားလုံးအတွက် ဆက်သုံးမယ်' : '';
-            const pick = (autoAg && AGENTS[autoAg]) ? { action: 'swap', agent: autoAg } : await pickAgentModal('Gas အိုးကုန်သွားပြီ — ခွဲနှုတ်ရန်', sub + planTxt, !bigShort);
-            if (pick.action === 'swap') autoAg = pick.agent;
+            const planTxt = (need - use > 28.5) ? '\n• ကျန် ' + F(need - use) + ' viss အတွက် အိုးအသစ် ခန့်မှန်း ' + Math.ceil((need - use) / 28.5) + ' လုံး လိုမယ် — အိုးတစ်လုံးကုန်တိုင်း ထပ်မေးပါမယ်' : '';
+            const opened = {};
+            ov.added.filter(x => x.kind === 'gas').forEach(x => opened[x.c.agent] = (opened[x.c.agent] || 0) + 1);
+            const pick = await pickAgentModal('Gas အိုးကုန်သွားပြီ — ခွဲနှုတ်ရန်', sub + planTxt, !bigShort, opened);
             if (pick.action === 'cancel') throw new Error('CANCELLED');
             if (pick.action === 'neg') {
               al.push({ cyl: c.id, viss: need, agent: c.agent || null, buyBackRate: c.buyBackRate || null });
@@ -1882,6 +1917,7 @@
             cust: c || null, tag: tg || null, delivBy: rider || null, cod: isCod,
             cylinderWeight,
             lines: asg, total,
+            ...cylUndoOf(ov),
             ...(discNow > 0 ? { disc: discNow } : {}),
             ...((hasRepair && repairSel.value) ? { repairBy: repairSel.value, repairById: (findStaff(repairSel.value) || {}).id } : {}),
             ...(isLeadSale ? { lead: true } : {}),
@@ -3666,7 +3702,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev16 (cash book: cash / online tables)';
+    const APP_VER = 'v24-s67-dev17 (cash book: cash / online tables)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -7379,7 +7415,8 @@
                   id: linkedSaleId, at: effAt, hist: isBackdate, pay: pm,
                   parts: [{ m: pm, a: totalBill }],
                   cust: canonicalSite, tag: 'O2 Delivery',
-                  lines: saleLines, total: totalBill
+                  lines: saleLines, total: totalBill,
+                  ...cylUndoOf(ov)
                 });
               }
               ov.ops.forEach(o => { if (o.st === 'gasEv') t.objectStore('gasEv')[o.k](o.obj); });
