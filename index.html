@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev15</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev16</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -866,7 +866,7 @@
       return Math.min(new Date(y, m - 1, d, n.getHours(), n.getMinutes(), n.getSeconds()).getTime(), Date.now());
     };
     const isPast = v => !!v && v < dkey(Date.now());
-    // v24-s67-dev15: once today's Daily Closing is saved, later sales are stamped into tomorrow's books
+    // v24-s67-dev16: once today's Daily Closing is saved, later sales are stamped into tomorrow's books
     // (cash drawer counted at closing is tomorrow's opening, so they must not land in the closed day).
     const todayClosed = () => cf.some(e => e.type === 'dayclose' && !e.voided && e.date === dkey(Date.now()));
     const afterCloseAt = () => {
@@ -962,8 +962,8 @@
       const F = gas ? R : (x => Math.round(x * 1000) / 10);
       const un = gas ? ' ပိဿာ' : ' %';
       const live = () => (gas ? gasEv.filter(e => e.type === 'cyl' && !e.closed && e.role === l.gasRole) : stk.filter(e => e.type === 'ocyl' && !e.closed))
-        .filter(e => !ov.closed[e.id])
         .concat(ov.added.filter(x => x.kind === kind && (!gas || x.c.role === l.gasRole)).map(x => x.c))
+        .filter(e => !ov.closed[e.id])
         .sort((a, b) => a.at - b.at);
       const rem = c => (gas ? gasRemOf(c) : o2RemOf(c)) - (pend[c.id] || 0);
       let need = gas ? l.gasViss : l.o2use;
@@ -972,7 +972,7 @@
       let autoAg = null, autoSplit = false;
       for (let g = 0; g < 15 && need > 1e-9; g++) {
         const L = live(), c = L[0];
-        if (!c) { al.push({ cyl: null, viss: need }); need = 0; break; }
+        if (!c) { if (gas) await uiAlert('⚠ အိုးမရှိတော့လို့ ' + F(need) + ' viss ကို အိုးတစ်လုံးမှ မနှုတ်နိုင်ပါ။ Gas စာရင်းမှာ အိုးဖွင့်ပြီးမှ ပြန်စစ်ပါ။'); al.push({ cyl: null, viss: need }); need = 0; break; }
         const r = rem(c);
         if (r >= need - 1e-9) {
           al.push({ cyl: c.id, viss: need, agent: c.agent || null, buyBackRate: c.buyBackRate || null });
@@ -2100,7 +2100,7 @@
                     if (!(await requireAdmin('ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
                     if (!(await guardMonthLock(saleEffAt(s), msg))) return;
                     if (s.isDropoffPickup) {
-                      // v24-s67-dev15: a pickup row is derived from an event inside the original drop-off invoice,
+                      // v24-s67-dev16: a pickup row is derived from an event inside the original drop-off invoice,
                       // so void that event (not a copy of the row). Original invoice and stock stay untouched.
                       const pk = String(s.id).split('_pickup_');
                       const orig = sales.find(x => x.id === pk[0]);
@@ -3666,7 +3666,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev15 (cash book: cash / online tables)';
+    const APP_VER = 'v24-s67-dev16 (cash book: cash / online tables)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5593,7 +5593,7 @@
         const tdS = 'padding:4px 6px;text-align:right;white-space:nowrap;border:1px solid var(--line);';
         const thS = 'padding:4px 6px;background:var(--navy);color:#fff;border:1px solid var(--line);white-space:nowrap;font-weight:700;';
         const gapTag = g => Math.abs(g) > 0.5 ? h('div', { style: 'font-size:10px;color:var(--red)' }, '⚠ ' + (g > 0 ? '+' : '') + Math.round(g).toLocaleString('en-US')) : '';
-        // v24-s67-dev15: one table at a time (ငွေသား or Online), 7 columns so it fits the phone screen.
+        // v24-s67-dev16: one table at a time (ငွေသား or Online), 7 columns so it fits the phone screen.
         const sel = cbView === 'online' ? { o: 'oO', cl: 'clO', gap: 'gapO', i: 'oi', s: 'os', x: 'oo' } : { o: 'oC', cl: 'clC', gap: 'gapC', i: 'ci', s: 'cs', x: 'co' };
         const sumF = key => mRows.reduce((x, r) => x + r.f[key], 0);
         const mTable = h('table', { style: 'border-collapse:collapse;font-size:12px;width:100%;min-width:560px' },
