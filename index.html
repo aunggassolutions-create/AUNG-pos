@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev12</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev15</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -866,6 +866,14 @@
       return Math.min(new Date(y, m - 1, d, n.getHours(), n.getMinutes(), n.getSeconds()).getTime(), Date.now());
     };
     const isPast = v => !!v && v < dkey(Date.now());
+    // v24-s67-dev15: once today's Daily Closing is saved, later sales are stamped into tomorrow's books
+    // (cash drawer counted at closing is tomorrow's opening, so they must not land in the closed day).
+    const todayClosed = () => cf.some(e => e.type === 'dayclose' && !e.voided && e.date === dkey(Date.now()));
+    const afterCloseAt = () => {
+      const n = new Date(), t0 = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+      const t1 = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).getTime();
+      return t1 + Math.min(Math.floor((n.getTime() - t0) / 1000), 3600000);
+    };
     const GL = { can: 'ဗူးဖြည့်အိုး', viss: 'ပိဿာဖြည့်အိုး' };
 
     const gasRemOf = c => c.cap + (c.adj || 0) - sales.reduce((a, s) => s.voided ? a : a + s.lines.reduce((b, l) => b + (l.alloc ? l.alloc.reduce((x, al) => x + (al.cyl === c.id ? al.viss : 0), 0) : (l.cylId === c.id ? l.gasViss || 0 : 0)), 0), 0);
@@ -961,7 +969,8 @@
       let need = gas ? l.gasViss : l.o2use;
       const al = [];
 
-      for (let g = 0; g < 6 && need > 1e-9; g++) {
+      let autoAg = null, autoSplit = false;
+      for (let g = 0; g < 15 && need > 1e-9; g++) {
         const L = live(), c = L[0];
         if (!c) { al.push({ cyl: null, viss: need }); need = 0; break; }
         const r = rem(c);
@@ -977,13 +986,15 @@
         if (gas) {
           if (nx) {
             const nextC = L[1];
-            const ok = await uiConfirm(
+            const ok = autoSplit ? true : await uiConfirm(
               GL[c.role] + ' (' + (c.agent || 'TT Gas') + ') ကျန် ' + F(use) + ' viss ပဲ ရှိတော့ပါတယ်။\n\n' +
               '• လက်ရှိအိုးထဲက ကျန် ' + F(use) + ' viss ကို အရင်ကုန်အောင်နှုတ်ပြီး ' + (c.isOwnCanTransfer ? 'ပိတ်လိုက်ပါမယ်။\n' : 'အခွံစာရင်းထဲ ထည့်ပါမယ်။\n') +
               '• လိုအပ်နေတဲ့ ' + F(need - use) + ' viss ကို ဆက်သုံးမယ့်အိုး (' + (nextC.agent || '') + ') ကနေ ဆက်နှုတ်ပါမယ်။',
               'အိုးလဲပြီး ခွဲနှုတ်မည်', 'အိုးမလဲဘဲ ဆက်နှုတ်မည်'
             );
+            if (ok) autoSplit = true;
             if (!ok) {
+              if (need - use > 5) { await uiAlert('ကျန်တာ ' + F(need - use) + ' viss များလို့ အနုတ်နဲ့ မနှုတ်နိုင်ပါ။ အိုးလဲပြီး ခွဲနှုတ်ပါ။'); throw new Error('CANCELLED'); }
               al.push({ cyl: c.id, viss: need, agent: c.agent || null, buyBackRate: c.buyBackRate || null });
               pend[c.id] = (pend[c.id] || 0) + need;
               need = 0;
@@ -1003,7 +1014,10 @@
               '• လက်ရှိအိုးထဲက ကျန် ' + F(use) + ' viss ကို အရင်ကုန်အောင်နှုတ်ပြီး ' + (c.isOwnCanTransfer ? 'ပိတ်လိုက်ပါမယ်။\n' : 'အခွံစာရင်းထဲ ထည့်ပါမယ်။\n') +
               '• ကျန် ' + F(need - use) + ' viss ကို အောက်ကရွေးမယ့် အိုးအသစ်ကနေ နှုတ်ပါမယ်။' +
               (gs <= 0 ? '\n(သတိ: Ground Stock မှာ အပြည့်အိုး မကျန်တော့ပါ)' : '');
-            const pick = await pickAgentModal('Gas အိုးကုန်သွားပြီ — ခွဲနှုတ်ရန်', sub, true);
+            const bigShort = (need - use) > 5;
+            const planTxt = (need - use > 28.5) ? '\n• ကျန် ' + F(need - use) + ' viss အတွက် အိုးအသစ် ခန့်မှန်း ' + Math.ceil((need - use) / 28.5) + ' လုံး လိုမယ် — ရွေးလိုက်တဲ့ ကိုယ်စားလှယ်ကို ကျန်အိုးအားလုံးအတွက် ဆက်သုံးမယ်' : '';
+            const pick = (autoAg && AGENTS[autoAg]) ? { action: 'swap', agent: autoAg } : await pickAgentModal('Gas အိုးကုန်သွားပြီ — ခွဲနှုတ်ရန်', sub + planTxt, !bigShort);
+            if (pick.action === 'swap') autoAg = pick.agent;
             if (pick.action === 'cancel') throw new Error('CANCELLED');
             if (pick.action === 'neg') {
               al.push({ cyl: c.id, viss: need, agent: c.agent || null, buyBackRate: c.buyBackRate || null });
@@ -1266,7 +1280,7 @@
     }
 
     function printSale(s) {
-      const R = $('#rcpt'), d = new Date(saleEffAt(s));
+      const R = $('#rcpt'), d = new Date(s.postClose && s.realAt ? s.realAt : saleEffAt(s));
       R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
       const line = (a, b, c) => h('div', { class: 'r' + (c ? ' ' + c : '') }, h('span', {}, a), h('span', {}, b));
 
@@ -1835,7 +1849,8 @@
             newCust = true;
           }
         }
-        const at = stampAt(dIn.value);
+        const afterClose = !isPast(dIn.value) && todayClosed();
+        const at = afterClose ? afterCloseAt() : stampAt(dIn.value);
         if (!(await guardMonthLock(at, msg))) return;
         saving = true;
         save.disabled = true;
@@ -1869,7 +1884,8 @@
             lines: asg, total,
             ...(discNow > 0 ? { disc: discNow } : {}),
             ...((hasRepair && repairSel.value) ? { repairBy: repairSel.value, repairById: (findStaff(repairSel.value) || {}).id } : {}),
-            ...(isLeadSale ? { lead: true } : {})
+            ...(isLeadSale ? { lead: true } : {}),
+            ...(afterClose ? { postClose: true, postCloseFrom: dkey(Date.now()), realAt: Date.now() } : {})
           };
           await run(['sales', 'gasEv', 'stk', 'cf'], 'readwrite', t => {
             t.objectStore('sales').add(sale);
@@ -1907,7 +1923,7 @@
           updateCylWtPreview();
           sync();
           await reload();
-          note(msg, (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + (invoiceFirstMode ? 'ဘောင်ချာအရင်ထုတ်ပြီး သိမ်းထားပါပြီ။ ငွေရသည့်အခါ အရောင်းစာရင်းမှ ငွေလက်ခံပါ။' : 'ရောင်းချမှု သိမ်းပြီးပါပြီ။') + (isQualifyingWay ? ' (' + rider + ' Way 1 ခေါက် မှတ်ပြီး)' : '') + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
+          note(msg, (afterClose ? '🌙 ယနေ့စာရင်း ပိတ်ပြီးသား — မနက်ဖြန်စာရင်းထဲ ဝင်ပါပြီ။ ' : '') + (isPast(dIn.value) ? '[' + dIn.value + '] ရက်စွဲနဲ့ ' : '') + (invoiceFirstMode ? 'ဘောင်ချာအရင်ထုတ်ပြီး သိမ်းထားပါပြီ။ ငွေရသည့်အခါ အရောင်းစာရင်းမှ ငွေလက်ခံပါ။' : 'ရောင်းချမှု သိမ်းပြီးပါပြီ။') + (isQualifyingWay ? ' (' + rider + ' Way 1 ခေါက် မှတ်ပြီး)' : '') + (nm ? ' (သတိ: အိုးကြီး မဖွင့်ရသေးလို့ "Gas စာရင်း" / "Oxygen" tab မှာ အိုးဖွင့်ပါ)' : ''), 1);
         } catch (e) {
           if (e && e.message === 'CANCELLED') note(msg, 'ရောင်းချမှု မသိမ်းရသေးပါ (ပယ်ဖျက်လိုက်ပါသည်)။');
           else if (e && e.name === 'ConstraintError') {
@@ -1951,7 +1967,7 @@
         // Show voided invoices in today's activity history, but exclude them
         // from all sales totals and stock/debt calculations via `ok` below.
         const ts = [
-          ...sales.filter(s => saleEffAt(s) >= t0 && (!isDropoffSale(s) || s.voided)),
+          ...sales.filter(s => saleEffAt(s) >= t0 && (!isDropoffSale(s) || s.voided) && !(s.voided && String(s.id).includes('_pickup_'))),
           ...dropoffTodayRows
         ].sort((a, b) => saleEffAt(b) - saleEffAt(a));
         const ok = ts.filter(s => !s.voided);
@@ -2083,6 +2099,25 @@
                   onclick: async () => {
                     if (!(await requireAdmin('ရောင်းချမှု ပယ်ဖျက်ခြင်း'))) return;
                     if (!(await guardMonthLock(saleEffAt(s), msg))) return;
+                    if (s.isDropoffPickup) {
+                      // v24-s67-dev15: a pickup row is derived from an event inside the original drop-off invoice,
+                      // so void that event (not a copy of the row). Original invoice and stock stay untouched.
+                      const pk = String(s.id).split('_pickup_');
+                      const orig = sales.find(x => x.id === pk[0]);
+                      const ev = orig && (orig.dropoffReturns || []).find(r => String(r.id) === pk[1]);
+                      if (!ev) return note(msg, 'မူရင်း လာယူမှု မှတ်တမ်း မတွေ့ပါ။', 1);
+                      if (!(await uiConfirm('ဒီလာယူမှု (' + money(Number(ev.amount) || 0) + ') ကို ပယ်ဖျက်မလား?\nမူရင်း ထားခဲ့ဗူး ဘောင်ချာမှာ ပြန်ကျန်ပါမယ်။'))) return;
+                      await run(['sales'], 'readwrite', t => {
+                        t.objectStore('sales').put({
+                          ...orig,
+                          dropoffReturns: (orig.dropoffReturns || []).filter(r => String(r.id) !== pk[1]),
+                          dropoffReturnsVoided: [...(orig.dropoffReturnsVoided || []), { ...ev, voidedAt: Date.now() }]
+                        });
+                      });
+                      await reload();
+                      drawToday();
+                      return;
+                    }
                     if (!(await uiConfirm('ဒီရောင်းချမှုကို ပယ်ဖျက်မလား?' + voidDebtNote(s)))) return;
                     const now = Date.now();
                     await run(['sales', 'cf', 'gasEv'], 'readwrite', t => {
@@ -2128,7 +2163,7 @@
         msg,
         h('div', { class: 'card' },
           list, tot, discBtn, repairBox,
-          h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
+          (todayClosed() ? h('div', { class: 'msg', style: 'background:#FFF3E8;color:#9A4308;font-weight:700' }, '🌙 ယနေ့စာရင်း ပိတ်ပြီးပါပြီ — အခုကစပြီး ရောင်းတာတွေ မနက်ဖြန်စာရင်းထဲ ဝင်ပါမယ်။ ယနေ့စာရင်းကို မထိပါဘူး။') : ''), h('details', { style: 'margin:8px 0' }, h('summary', { style: 'color:#5A6B82' }, 'ရက်စွဲ ပြောင်းရန် (မလိုရင် မထိပါနဲ့)'), dIn, dWarn, hBox),
           h('label', {}, 'ငွေပေးချေမှုနည်းလမ်း / အရောင်းအမျိုးအစား'), pay,
           pHint, riderBox, split, cust, tagIn,
           h('label', { style: 'display:flex;align-items:center' }, prt, 'ပုံမှန်ရောင်းချမှုတွင် ဘောင်ချာ print ထုတ်မည်'),
@@ -3631,7 +3666,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev12 (cash book: cash / online tables)';
+    const APP_VER = 'v24-s67-dev15 (cash book: cash / online tables)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5339,7 +5374,7 @@
           h('div', { class: 'card' },
             h('b', {}, 'ရောင်းချမှု စာရင်း (' + (sd.length + dropoffEventCount) + ' ကြိမ်)'),
             tr('ပစ္စည်းအမည်', 'အရေအတွက်', 'ဈေးနှုန်း', 'သင့်ငွေ', 'h'),
-            ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, tm(saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + (s.cylinderWeight ? ' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight) : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
+            ...(rows.length ? rows.map(({ s, l }) => tr([l.name, h('br'), h('small', {}, (s.postClose ? '🌙 ' + (s.postCloseFrom || '') + ' ပိတ်ပြီးနောက် ' : '') + tm(s.postClose && s.realAt ? s.realAt : saleEffAt(s)) + ' · ' + payLabel(s) + (s.tag ? ' [' + s.tag + ']' : s.cust ? ' (' + s.cust + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + (s.cylinderWeight ? ' · အိုးခွံ ' + fmtVissKyatthar(s.cylinderWeight) : ''))], l.qty + ' ' + l.unit, l.foc ? 'FOC' : num(l.price), l.foc ? '0' : num(amt(l)))) : [h('small', {}, 'ဒီနေ့ ရောင်းချမှု မရှိပါ။')]),
             tr('စုစုပေါင်း', '', '', num(total), 'h'),
             focN ? h('small', {}, 'FOC (လှူ/လက်ဆောင်) ' + focN + ' ခု ပါတယ်') : '',
             by.pending > 0 ? h('div', {}, h('small', { style: 'color:var(--red)' }, 'ကြွေးဆပ်ရန် ကျန်ငွေ ' + num(by.pending) + ' ကျပ် ပါတယ်')) : ''
@@ -5558,7 +5593,7 @@
         const tdS = 'padding:4px 6px;text-align:right;white-space:nowrap;border:1px solid var(--line);';
         const thS = 'padding:4px 6px;background:var(--navy);color:#fff;border:1px solid var(--line);white-space:nowrap;font-weight:700;';
         const gapTag = g => Math.abs(g) > 0.5 ? h('div', { style: 'font-size:10px;color:var(--red)' }, '⚠ ' + (g > 0 ? '+' : '') + Math.round(g).toLocaleString('en-US')) : '';
-        // v24-s67-dev12: one table at a time (ငွေသား or Online), 7 columns so it fits the phone screen.
+        // v24-s67-dev15: one table at a time (ငွေသား or Online), 7 columns so it fits the phone screen.
         const sel = cbView === 'online' ? { o: 'oO', cl: 'clO', gap: 'gapO', i: 'oi', s: 'os', x: 'oo' } : { o: 'oC', cl: 'clC', gap: 'gapC', i: 'ci', s: 'cs', x: 'co' };
         const sumF = key => mRows.reduce((x, r) => x + r.f[key], 0);
         const mTable = h('table', { style: 'border-collapse:collapse;font-size:12px;width:100%;min-width:560px' },
@@ -5711,7 +5746,7 @@
             if ((anyMoneyDiff || Math.abs(vissDiff)>=0.05 || Math.abs(canDiff)>=0.05 || stCheck.value==='diff') && !closeNote.value.trim()) return note(msg,'စာရင်းကွာဟချက်ရှိပါက အကြောင်းရင်းကို မဖြစ်မနေ ရေးထည့်ပါ။');
             const acctText = accountDiffs.map(x=>PAY[x.method]+': စာရင်း '+money(x.expected)+' / အမှန် '+money(x.actual)+' / ကွာ '+(x.diff>=0?'+':'')+money(x.diff)).join('\n');
             const summary = 'ရက်စွဲ: ' + k + '\nအခြေအနေ: ' + status + '\n'+acctText+'\nCash Drawer denomination total: '+money(denomTotal())+'\nOwner Wallet history: အတည်ပြုပြီး\nပိဿာအိုး ကွာဟချက်: ' + (vissDiff >= 0 ? '+' : '') + r2(vissDiff) + ' viss\nဗူးအိုး ကွာဟချက်: ' + (canDiff >= 0 ? '+' : '') + r2(canDiff) + ' viss\nအကြောင်းရင်း: '+(closeNote.value.trim()||'မရှိ')+'\n\nယနေ့စာရင်း ပိတ်မလား?';
-            if (!(await uiConfirm(summary))) return;
+            if (!(await uiConfirm(summary + '\n\n🌙 ပိတ်လိုက်ရင် ဒီနေ့ကျန်တဲ့ ရောင်းချမှုအားလုံး မနက်ဖြန်စာရင်းထဲ ဝင်ပါမယ်။ ပိတ်မယ်ဆိုရင် ဆက်လုပ်ပါ။'))) return;
 
             const now = Date.now();
             try {
