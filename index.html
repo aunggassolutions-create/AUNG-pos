@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev17</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev18</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -2112,6 +2112,17 @@
             h('div', { class: 'li' }, h('span', {}, 'ကြွေးကောက်'), h('b', {}, money(debtCollectedTotal))),
             h('div', { class: 'li' }, h('span', {}, 'ဆိုင်ထဲ ငွေသားဝင် (အသားတင်)'), h('b', {}, money(pin.cash + col.cash - gasRefundToday)))
           ),
+          // dev18: money received today for older invoices (cash-in only, not today's sales total)
+          (() => {
+            const got = sales.filter(s => !s.voided && s.at < t0).flatMap(s => (s.collections || []).filter(c => c.at >= t0 && c.at <= tEnd).map(c => ({ s, c }))).sort((x, y) => y.c.at - x.c.at);
+            if (!got.length) return '';
+            return h('div', { class: 'card' },
+              h('b', {}, '💰 အရင်ရက်ဘောင်ချာ ငွေရ: ' + money(got.reduce((n, x) => n + (Number(x.c.amount) || 0), 0))),
+              got.map(({ s, c }) => h('div', { class: 'li' },
+                h('span', {}, tm(c.at) + ' · ' + (isCodSale(s) ? 'COD' : 'ကြွေးနောက်ရှင်း') + ' · ' + (c.parts || []).map(p => (PAY[p.m] || p.m) + ' ' + money(p.a)).join(' + ') + (s.cust ? ' · ' + s.cust : ''),
+                  h('small', { style: 'display:block' }, 'ဘောင်ချာ ' + dkey(s.at) + ' ' + tm(s.at) + ' · ' + s.lines.map(l => l.name + '×' + l.qty).join(', '))),
+                h('b', {}, money(c.amount)))));
+          })(),
           h('div', { class: 'card' }, ts.length ? ts.map(s => {
             const effT = saleEffAt(s);
             const who = s.tag ? ('[' + s.tag + ']') : (s.cust || '');
@@ -3702,7 +3713,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev17 (cash book: cash / online tables)';
+    const APP_VER = 'v24-s67-dev18 (cash book: cash / online tables)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
