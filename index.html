@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev18</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev19</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -2924,11 +2924,28 @@
           }
         }, 'ယူနစ်');
 
-        const priceInfo = (p.buyPrice || p.sellPrice) ? (' · ' + (p.buyPrice ? 'ဝယ် ' + Math.round(p.buyPrice).toLocaleString() : '') + (p.buyPrice && p.sellPrice ? ' / ' : '') + (p.sellPrice ? 'ရောင်း ' + Math.round(p.sellPrice).toLocaleString() : '')) : '';
+  const pr_ = h('button', {
+class: 'n',
+onclick: async () => {
+// dev19: set buy/sell price only (no stock change, no money entry)
+const b = await uiPrompt('တစ် ' + p.unit + ' ဝယ်ဈေး (ကျပ်)\nဈေးပဲ သတ်မှတ်မယ် — လက်ကျန်၊ ငွေစာရင်း၊ ကြွေး မထိပါ', p.buyPrice || '', 'number');
+if (b === null) return;
+const sv = await uiPrompt('တစ် ' + p.unit + ' ရောင်းဈေး (ကျပ်) — မပြောင်းရင် ဗလာထားပါ', p.sellPrice || '', 'number');
+if (sv === null) return;
+const bp = parseFloat(b), sp = parseFloat(sv), upd = { ...p };
+if (!isNaN(bp) && bp >= 0) upd.buyPrice = bp;
+if (!isNaN(sp) && sp >= 0) upd.sellPrice = sp;
+if (upd.buyPrice === p.buyPrice && upd.sellPrice === p.sellPrice) return note(msg, 'ဈေး မပြောင်းပါ။');
+if (!(await uiConfirm(p.name + '\nဝယ်ဈေး ' + money(upd.buyPrice || 0) + ' · ရောင်းဈေး ' + money(upd.sellPrice || 0) + '\nဈေးပဲ သိမ်းမယ် (လက်ကျန်/ငွေ မထိ)။ မှတ်မလား?'))) return;
+try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now() }); await reload(); draw(); note(msg, p.name + ' ဈေး သိမ်းပြီးပါပြီ။', 1); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+}
+}, 'ဈေး');
+
+      const priceInfo = (p.buyPrice || p.sellPrice) ? (' · ' + (p.buyPrice ? 'ဝယ် ' + Math.round(p.buyPrice).toLocaleString() : '') + (p.buyPrice && p.sellPrice ? ' / ' : '') + (p.sellPrice ? 'ရောင်း ' + Math.round(p.sellPrice).toLocaleString() : '')) : '';
         const badge = p.gas ? h('small', {}, '(Gas စာရင်း tab မှာ ကြည့်ပါ)') : p.o2 === 'refill' ? h('small', {}, '(Oxygen tab မှာ ကြည့်ပါ)') : st === null ? h('small', { style: 'color:#9A4308' }, 'လက်ကျန် မရေတွက်ရသေး' + priceInfo) : h('b', { style: 'color:' + (st <= 0 ? 'var(--red)' : 'var(--ok)') }, 'လက်ကျန် ' + r2(st) + ' ' + p.unit + priceInfo);
         return h('div', { class: 'li', style: 'flex-wrap:wrap' },
           h('span', { style: 'flex:1 1 55%' }, p.name, p.sample ? h('span', { class: 'tag' }, 'နမူနာ') : '', h('br'), h('small', {}, p.cat + ' · ' + p.unit), h('br'), badge),
-          h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, ...((p.gas || p.o2 === 'refill' || p.medianRole === 'filled') ? [] : [buy]), ...((p.gas || p.o2 === 'refill') ? [] : [cnt]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [ret]), ...(p.gas || p.medianRole ? [] : [un_]), ...(p.medianRole === 'shell' ? [h('button', { class: 'n', onclick: editMedianShellPrice }, 'ဗူးခွံဝယ်ဈေးပြင်')] : []), dl_)
+          h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, ...((p.gas || p.o2 === 'refill' || p.medianRole === 'filled') ? [] : [buy]), ...((p.gas || p.o2 === 'refill') ? [] : [cnt]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [ret]), ...(p.gas || p.medianRole ? [] : [un_]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [pr_]), ...(p.medianRole === 'shell' ? [h('button', { class: 'n', onclick: editMedianShellPrice }, 'ဗူးခွံဝယ်ဈေးပြင်')] : []), dl_)
         );
       };
 
@@ -3713,7 +3730,7 @@
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev18 (cash book: cash / online tables)';
+    const APP_VER = 'v24-s67-dev19 (cash book: cash / online tables)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
