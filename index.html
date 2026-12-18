@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev19</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev20</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3730,7 +3730,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev19 (cash book: cash / online tables)';
+    const APP_VER = 'v24-s67-dev20 (product profit report)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4654,6 +4654,83 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       return { saleCount, total, discTot, by, topItems, debtIn, o2Exp, rentExp, gasBuy, gasByAgent, byCat, expTotal, pnl: calcPnL(ym, true) };
     }
 
+
+    // v24-s67-dev20: ပစ္စည်းအမြတ် report (ဖတ်ရုံသာ၊ စာရင်းမပြောင်းပါ)
+    const PP_SLOW_DAYS = 30, PP_LOW_MARGIN = 10;
+    function calcProductProfit(range) {
+      const now = Date.now(), td = new Date(now), Y = td.getFullYear(), M = td.getMonth(), D = td.getDate();
+      let from, to;
+      if (range === '30d') { from = new Date(Y, M, D - 29).getTime(); to = new Date(Y, M, D + 1).getTime() - 1; }
+      else { from = new Date(Y, M, 1).getTime(); to = new Date(Y, M + 1, 1).getTime() - 1; }
+      const inR = t => !!t && t >= from && t <= to;
+      const sup = calcPnL(dkey(now), false).supRates;
+      const actV = gasEv.filter(e => e.type === 'cyl' && !e.closed && e.role === 'viss').sort((a, b) => a.at - b.at)[0];
+      const fb = (actV && actV.agent) || 'TT Gas';
+      const rows = {}, last = {};
+      const keyOf = l => l.pid || l.name;
+      const rowOf = l => rows[keyOf(l)] = rows[keyOf(l)] || { key: keyOf(l), name: l.name, unit: l.unit || '', qty: 0, rev: 0, cost: 0, est: false, noCost: false };
+      const touch = (l, t) => { const k = keyOf(l); if (!last[k] || t > last[k]) last[k] = t; };
+      // အရင်းတွက်နည်းက calcPnL နဲ့ တူတူပါ
+      const costOf = (l, qty) => {
+        let c = 0, est = false, noCost = false;
+        if (l.gasViss > 0) {
+          const ratio = Number(l.qty) > 0 ? qty / Number(l.qty) : 1;
+          const parts = (l.alloc && l.alloc.length) ? l.alloc : [{ viss: l.gasViss, agent: null }];
+          parts.forEach(al => {
+            const v = Number(al.viss) * ratio;
+            if (al.buyBackRate > 0) c += v * al.buyBackRate;
+            else { const sr = sup[al.agent || fb] || sup['TT Gas']; if (!sr.confirmed) est = true; c += v * sr.perViss; }
+          });
+          est = true;
+        } else if (/o2|oxygen|အောက်ဆီဂျင်/i.test(String(l.name || ''))) {
+          const nm = String(l.name || '').trim().toLowerCase(), rt = cfg.o2Rates || {};
+          if (nm.includes('47l')) c = qty * (rt['47L'] || 23500);
+          else if (/40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own')) c = qty * (rt['40L_own'] || 19500);
+          else if (nm.includes('over 40') || nm.includes('over_40l_own')) { const cap = Number(cfg.motherCap) || 55; c = qty * ((rt['over40'] || 25000) * (Number(l.liters) || cap) / cap); }
+          else c = qty * (rt['40L'] || 19500);
+          est = true;
+        } else {
+          const prod = products.find(p => p.id === l.pid);
+          const uc = (l.buyPriceAtSale !== undefined) ? Number(l.buyPriceAtSale) : (prod && Number(prod.buyPrice) || 0);
+          c = qty * uc;
+          if (!(uc > 0) && !l.foc) noCost = true;
+        }
+        return { c, est, noCost };
+      };
+      sales.forEach(s => {
+        if (s.voided || isDropoffSale(s)) return;
+        const t = saleEffAt(s), g = grossOf(s), dsc = discOf(s);
+        s.lines.forEach(l => {
+          touch(l, t);
+          if (!inR(t)) return;
+          const q = Number(l.qty) || 0, val = amt(l), share = g > 0 ? dsc * val / g : 0, k = costOf(l, q), r = rowOf(l);
+          r.qty += q; r.rev += val - share; r.cost += k.c; r.est = r.est || k.est; r.noCost = r.noCost || k.noCost;
+        });
+      });
+      sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(d => (d.lines || []).forEach(x => {
+        const l = s.lines && s.lines[x.lineIndex];
+        if (!l) return;
+        touch(l, d.at);
+        if (!inR(d.at)) return;
+        const q = Number(x.qty) || 0;
+        if (!q || !(Number(l.qty) > 0)) return;
+        const k = costOf(l, q), r = rowOf(l);
+        r.qty += q; r.rev += Number(x.amount) || 0; r.cost += k.c; r.est = r.est || k.est; r.noCost = r.noCost || k.noCost;
+      })));
+      const items = Object.values(rows).map(r => ({ ...r, profit: r.rev - r.cost, pct: r.rev > 0 ? (r.rev - r.cost) / r.rev * 100 : null }));
+      const revs = items.map(r => r.rev).sort((a, b) => a - b);
+      const medRev = revs.length ? revs[Math.floor(revs.length / 2)] : 0;
+      const slow = [];
+      products.filter(p => !p.gas && p.o2 !== 'refill' && !p.leadShare).forEach(p => {
+        const st = stockOf(p), lt = last[p.id] || null, days = lt ? Math.floor((now - lt) / 86400000) : null;
+        if (days === null || days > PP_SLOW_DAYS) slow.push({ p, st, days, tied: (st > 0 ? st * (Number(p.buyPrice) || 0) : 0), noBuy: !(Number(p.buyPrice) > 0) });
+      });
+      slow.sort((a, b) => b.tied - a.tied);
+      let cogsDiff = null;
+      if (range !== '30d') cogsDiff = items.reduce((a, r) => a + r.cost, 0) - calcPnL(dkey(now).slice(0, 7), true).totalCogs;
+      return { from, to, items, medRev, slow, cogsDiff };
+    }
+
     let expSubTab = 1;
     function viewExp(dv, sub) {
       if (sub) expSubTab = sub;
@@ -5072,6 +5149,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     let repTab = 1;
     let cbView = 'cash'; // cash-book table shown in the cash account tab: 'cash' | 'online'
     let repMonth = null;
+    let repPpRange = 'month';
     // =========================================================================
     // v24-s67-dev9: PAYROLL (monthly pay per staff member, pay slips)
     // Pay terms live on the staff record (basic, attAllow, kpiMax, otRate, commPct, delivery).
@@ -5403,11 +5481,11 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
 
       const row = (l, v, c) => h('div', { class: 'li' }, h('span', {}, l), h('b', { style: c ? 'color:' + c : '' }, v));
       const tr = (c1, c2, c3, c4, cls) => h('div', { class: 'tr' + (cls ? ' ' + cls : '') }, h('span', {}, ...(Array.isArray(c1) ? c1 : [c1])), h('span', {}, c2), h('span', {}, c3), h('span', {}, c4));
-      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8], [leadCfg.title, 9], ['လစာစာရင်း', 10]].map(([t, i]) => h('button', {
+      const tabs = h('div', { class: 'row', style: 'margin-bottom:8px;flex-wrap:wrap' }, ...[['ရောင်းချမှု', 1], ['ငွေစာရင်း', 2], ['စရိတ်', 3], ['ကြွေး', 4], ['စာရင်းပိတ်', 5], ['အရှုံး/အမြတ် (P&L)', 6], ['လချုပ်စာရင်း', 7], ['Delivery Way', 8], [leadCfg.title, 9], ['လစာစာရင်း', 10], ['ပစ္စည်းအမြတ်', 11]].map(([t, i]) => h('button', {
         class: i === repTab ? '' : 'n',
         style: 'padding:9px 4px;font-size:12px',
         onclick: async () => {
-          if ([2, 5, 6, 7, 10].includes(i) && !(await requireAdmin(t + ' ကြည့်ရှုခြင်း'))) return;
+          if ([2, 5, 6, 7, 10, 11].includes(i) && !(await requireAdmin(t + ' ကြည့်ရှုခြင်း'))) return;
           viewReport(k, i);
         }
       }, t)));
@@ -5914,6 +5992,35 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             row('− ဆိုင်လခ (ခွဲဝေ)', money(ms.pnl.rentAlloc)),
             h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် / (အရှုံး)'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.netProfit)))
           )
+        ];
+      } else if (repTab === 11) {
+        const pp = calcProductProfit(repPpRange);
+        const rb = (t, v) => h('button', { class: v === repPpRange ? '' : 'n', onclick: () => { repPpRange = v; viewReport(k, 11); } }, t);
+        const lab = r => r.name + (r.est ? ' ~' : '') + (r.noCost ? ' ⚠' : '');
+        const sub = r => 'ရောင်း ' + r2(r.qty) + ' ' + r.unit + ' · ရောင်းရ ' + money(r.rev) + ' · အရင်း ' + money(r.cost) + (r.pct === null ? '' : ' · ' + r2(r.pct) + '%');
+        const card = (title, list, mk, empty) => h('div', { class: 'card' }, h('b', {}, title),
+          ...(list.length ? list.map(mk) : [h('small', {}, empty)]));
+        const top = pp.items.filter(r => r.profit > 0).sort((a, b) => b.profit - a.profit).slice(0, 5);
+        const low = pp.items.filter(r => r.pct !== null && r.pct < PP_LOW_MARGIN && r.rev >= pp.medRev && !r.noCost).sort((a, b) => b.rev - a.rev).slice(0, 8);
+        const nocost = pp.items.filter(r => r.noCost);
+        body = [
+          h('div', { class: 'card' },
+            h('b', { style: 'font-size:16px' }, 'ပစ္စည်းအမြတ် (Product Profit)'),
+            h('div', { class: 'row', style: 'margin:8px 0' }, rb('ဒီလ', 'month'), rb('နောက်ဆုံး ၃၀ ရက်', '30d')),
+            h('small', {}, dkey(pp.from) + ' မှ ' + dkey(pp.to) + ' · ဖတ်ကြည့်ရုံသာ၊ စာရင်းမပြောင်းပါ။ ~ = ခန့်မှန်းအရင်း (Gas/O2)၊ ⚠ = ဝယ်ဈေးမရှိ')
+          ),
+          card('🟢 အမြတ်ငွေ အများဆုံး (၅ ခု)', top,
+            (r, i) => h('div', {}, row((i + 1) + '. ' + lab(r), money(r.profit)), h('small', { style: 'display:block' }, sub(r))),
+            'ဒီကာလ ရောင်းချမှု မရှိပါ။'),
+          card('🟡 ရောင်းကောင်းပေမဲ့ အမြတ် ' + PP_LOW_MARGIN + '% အောက်', low,
+            r => h('div', {}, row(lab(r), money(r.profit)), h('small', { style: 'display:block' }, sub(r))),
+            'မရှိပါ။'),
+          card('🔴 ' + PP_SLOW_DAYS + ' ရက်ကျော် မရောင်းရ (ပိတ်နေတဲ့ရင်းနှီးငွေ များသည်ကအရင်)', pp.slow.slice(0, 20),
+            x => h('div', {}, row(x.p.name, x.st === null ? 'လက်ကျန်မရေတွက်ရသေး' : r2(x.st) + ' ' + x.p.unit),
+              h('small', { style: 'display:block' }, (x.days === null ? 'ရောင်းမှတ်တမ်း မရှိ' : 'နောက်ဆုံးရောင်း ' + x.days + ' ရက်က') + (x.noBuy ? ' · ⚠ ဝယ်ဈေးမရှိ' : ' · ပိတ်နေငွေ ' + money(x.tied)))),
+            'မရှိပါ။'),
+          nocost.length ? h('div', { class: 'card' }, h('b', {}, '⚠ ဝယ်ဈေးမထည့်ရသေး (အမြတ် မှန်သလောက်မရ)'), h('small', { style: 'display:block' }, nocost.map(r => r.name).join('၊ '))) : '',
+          pp.cogsDiff === null ? '' : h('small', { style: 'display:block;margin-top:6px' }, pp.cogsDiff === 0 || Math.abs(pp.cogsDiff) < 1 ? '✅ အရင်းစုစုပေါင်း P&L နဲ့ ကိုက်ပါတယ်။' : 'P&L နဲ့ အရင်း ကွာခြားချက် ' + money(pp.cogsDiff) + ' (ရောင်းချိန်မတူတာ/မှတ်ပြီးသားစာရင်းကွာနိုင်)')
         ];
       } else if (repTab === 9) {
         const lc = calcLeadCurrent();
