@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev20</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev21</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3730,7 +3730,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev20 (product profit report)';
+    const APP_VER = 'v24-s67-dev21 (daily report)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5489,6 +5489,43 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           viewReport(k, i);
         }
       }, t)));
+      // v24-s67-dev21: Daily Report (ဖတ်ရုံသာ၊ စာရင်းမပြောင်းပါ)
+      const buildDailyReport = () => {
+        const pl = calcPnL(k, false);
+        const sm = o => Object.values(o).reduce((x, y) => x + (Number(y) || 0), 0);
+        const cashIn = sm(pin) + sm(col) + sm(compInByM) + sm(facRefByM) + sm(loanInByM) + sm(depInByM) + sm(rentInByM);
+        const cashOut = sm(om) + sm(invOutByM) + sm(loanOutByM) + sm(gasRefByM) + sm(depOutByM);
+        const sum = {};
+        sd.forEach(s => s.lines.forEach(l => { sum[l.name] = (sum[l.name] || 0) + amt(l); }));
+        sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
+          if (r.at < a || r.at > b) return;
+          (r.lines || []).forEach(x => { const o = s.lines && s.lines[x.lineIndex]; if (o) sum[o.name] = (sum[o.name] || 0) + (Number(x.amount) || 0); });
+        }));
+        const top = Object.entries(sum).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 3);
+        const dc = cf.filter(e => e.type === 'dayclose' && e.date === k).sort((x, y) => y.at - x.at)[0];
+        const diff = dc ? Math.round((Number(dc.cashPhys) || 0) - (Number(dc.cashBook) || 0)) : null;
+        const lines = [
+          '📊 Daily Report – ' + k.split('-').reverse().join('/'),
+          '',
+          '💰 ရောင်းအား: ' + money(pl.netRev),
+          '📦 အရင်း: ' + money(pl.totalCogs),
+          '✅ အမြတ်: ' + money(pl.grossProfit),
+          '🧾 အသုံးစရိတ်: ' + money(pl.opExp + pl.weightVarExp + pl.rentAlloc),
+          '🟰 အသားတင်: ' + money(pl.netProfit),
+          '',
+          '💵 ငွေဝင်: ' + money(cashIn),
+          '💸 ငွေထွက်: ' + money(cashOut),
+          '⚖️ ငွေကိုက်/ကွာ: ' + (dc ? (diff === 0 ? 'ကိုက်ပါတယ်' : 'ကွာ ' + money(diff)) : 'စာရင်း မပိတ်ရသေးပါ'),
+          '',
+          '📒 ကြွေးကျန် (ယခု): ' + money(debtTotal()),
+          '',
+          '🏆 ရောင်းအကောင်းဆုံး ၃ မျိုး',
+          ...(top.length ? top.map(([n, v], i) => (i + 1) + '။ ' + n + ' – ' + money(v)) : ['မရှိပါ'])
+        ];
+        if (pl.unidGasWarn) lines.push('', '⚠ Gas အရင်းက ခန့်မှန်းတန်ဖိုး ပါပါတယ်');
+        return lines.join('\n');
+      };
+
       let body = [];
 
       if (repTab === 1) {
@@ -5939,6 +5976,19 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             h('label', {}, 'ပစ္စည်းလက်ကျန် စစ်ဆေးမှု'), stCheck,
             h('label', {}, 'မှတ်ချက်'), closeNote,
             closeDayBtn
+          ),
+          h('div', { class: 'card' },
+            h('b', {}, '၅။ Daily Report'),
+            h('small', {}, 'ဖတ်ရုံသာ — စာရင်းမပြောင်းပါ။ စာရင်းမပိတ်ခင်လည်း ကြည့်လို့ရပါတယ်။'),
+            (() => {
+              const box = h('pre', { style: 'white-space:pre-wrap;display:none;margin:8px 0;font-family:inherit' });
+              const showBtn = h('button', { onclick: () => { box.textContent = buildDailyReport(); box.style.display = 'block'; } }, '📊 Daily Report ကြည့်မည်');
+              const copyBtn = h('button', { class: 'n', onclick: async () => {
+                try { await navigator.clipboard.writeText(buildDailyReport()); note(msg, 'Daily Report ကော်ပီကူးပြီးပါပြီ။', 1); }
+                catch (err) { note(msg, 'ကော်ပီမရပါ။ စာသားကို ဖိပြီး ကူးပါ။'); }
+              } }, 'ကော်ပီကူး');
+              return h('div', {}, showBtn, copyBtn, box);
+            })()
           )
         ];
       } else if (repTab === 7) {
