@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev21</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev22</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -359,7 +359,7 @@
     // 1. VERSION-SAFE INDEXEDDB OPENER + SANDBOX MEMORY FALLBACK + CLOUD SYNC
     // =========================================================================
     const REQUIRED_STORES = ['products', 'sales', 'meta', 'gasEv', 'pays', 'stk', 'cf'];
-    const LOCAL_ONLY_META = new Set(['lastBackup', 'seeded', 'gas2', 'rollingSnapshots', 'preRestoreSnap', 'syncUrl', 'syncSecret', 'lastSyncAt', 'autoSync', 'adminPin', 'owner_auth', 'auto_snapshot_1', 'auto_snapshot_2', 'auto_snapshot_3']);
+    const LOCAL_ONLY_META = new Set(['lastBackup', 'seeded', 'gas2', 'rollingSnapshots', 'preRestoreSnap', 'syncUrl', 'syncSecret', 'tgToken', 'tgChat', 'lastSyncAt', 'autoSync', 'adminPin', 'owner_auth', 'auto_snapshot_1', 'auto_snapshot_2', 'auto_snapshot_3']);
     let db = null;
     let useMemDb = false;
     const memStore = {};
@@ -409,6 +409,8 @@
     let syncSecret = '';
     let lastSyncAt = null;
     let autoSyncEnabled = false;
+    let tgToken = '';
+    let tgChat = '';
 
     let isAdmin = false;
     let adminPin = '1234';
@@ -658,6 +660,8 @@
       const su = (mm.find(x => x.k === 'syncUrl') || {}).v;
       if (su !== undefined) syncUrl = su || '';
       else syncUrl = getSyncUrl();
+      tgToken = String((mm.find(x => x.k === 'tgToken') || {}).v || '');
+      tgChat = String((mm.find(x => x.k === 'tgChat') || {}).v || '');
       const ss = (mm.find(x => x.k === 'syncSecret') || {}).v;
       if (ss !== undefined) syncSecret = ss || '';
       else syncSecret = getSyncSecret();
@@ -3730,7 +3734,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev21 (daily report)';
+    const APP_VER = 'v24-s67-dev22 (telegram)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4002,6 +4006,97 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         h('small', { style: 'display:block' }, 'ကြိုငွေ၊ Delivery ပို့သူ၊ Repair ပြင်သူ ရွေးတဲ့နေရာတွေမှာ သုံးပါတယ်။ အခြားနာမည် (WLH စသည်) ထည့်ထားရင် Delivery Way မှာ နာမည်ရောနေတာ တစ်ယောက်တည်း ပေါင်းပေးမယ်။'),
         ...(rows.length ? rows : [h('small', {}, 'ဝန်ထမ်းစာရင်း မရှိသေးပါ။')]),
         addBtn, presetBtn, pdfBtn);
+    }
+
+    // v24-s67-dev22: Telegram (Token / Chat ID ကို ဒီဖုန်းထဲမှာပဲ သိမ်း၊ backup / sync ထဲ မပါ)
+    async function sendTelegram(text) {
+      if (!tgToken || !tgChat) return { ok: false, err: 'Token / Chat ID မထည့်ရသေးပါ' };
+      try {
+        const r = await fetch('https://api.telegram.org/bot' + tgToken + '/sendMessage', {
+          method: 'POST',
+          body: new URLSearchParams({ chat_id: tgChat, text })
+        });
+        const j = await r.json();
+        if (j.ok) return { ok: true };
+        return { ok: false, err: j.description || 'Telegram က လက်မခံပါ' };
+      } catch (e) {
+        return { ok: false, net: true, err: 'ဆက်သွယ်မရပါ (အင်တာနက်မရှိ၊ ဒါမှမဟုတ် browser က Telegram ကို တိုက်ရိုက်ခေါ်ခွင့်မပေး)' };
+      }
+    }
+
+    async function findTelegramChat(token) {
+      const r = await fetch('https://api.telegram.org/bot' + token + '/getUpdates');
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.description || 'Token မမှန်ပါ');
+      const m = (j.result || []).map(u => u.message || u.edited_message)
+        .filter(x => x && x.chat && x.chat.type === 'private').pop();
+      return m ? { id: String(m.chat.id), name: [m.chat.first_name, m.chat.last_name].filter(Boolean).join(' ') } : null;
+    }
+
+    function tgSettingsCard() {
+      const tmsg = h('div');
+      const tokIn = h('input', { type: 'password', autocomplete: 'off', placeholder: tgToken ? '(သိမ်းထားပြီး — ပြောင်းချင်မှ ထည့်ပါ)' : 'Bot Token (BotFather ပေးတာ)' });
+      const chatIn = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Chat ID (ဂဏန်း)' });
+      chatIn.value = tgChat || '';
+      const status = h('small', {}, tgToken && tgChat ? '✅ သိမ်းထားပြီး (Token ...' + tgToken.slice(-4) + ')' : 'မသတ်မှတ်ရသေးပါ');
+
+      const findBtn = h('button', { class: 'o', onclick: async () => {
+        if (!(await requireAdmin('Telegram Chat ID ရှာခြင်း'))) return;
+        const tk = tokIn.value.trim() || tgToken;
+        if (!tk) return note(tmsg, 'Token အရင်ထည့်ပါ။');
+        note(tmsg, 'ရှာနေပါတယ်...', 1);
+        try {
+          const f = await findTelegramChat(tk);
+          if (!f) return note(tmsg, 'Bot ဆီ စာတစ်ခု (ဥပမာ hi) အရင်ပို့ပြီး ပြန်နှိပ်ပါ။');
+          chatIn.value = f.id;
+          note(tmsg, 'တွေ့ပါပြီ: ' + (f.name || 'private chat') + ' (' + f.id + ') — "သိမ်းမည်" ကို နှိပ်ပါ။', 1);
+        } catch (e) {
+          note(tmsg, 'မအောင်မြင်ပါ: ' + (e && e.message || e) + ' (browser က Telegram ကို တိုက်ရိုက်ခေါ်ခွင့်မပေးတာလည်း ဖြစ်နိုင်)');
+        }
+      } }, '🔍 Chat ID ရှာ');
+
+      const saveBtn = h('button', { class: 'n', onclick: async () => {
+        if (!(await requireAdmin('Telegram ဆက်တင် သိမ်းခြင်း'))) return;
+        const tk = tokIn.value.trim() || tgToken;
+        const ch = chatIn.value.trim();
+        if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(tk)) return note(tmsg, 'Token ပုံစံမမှန်ပါ (123456789:ABC... ပုံစံ)။');
+        if (!/^\d{5,}$/.test(ch)) return note(tmsg, 'Chat ID က ဂဏန်းသက်သက် (အပေါင်းကိန်း) ဖြစ်ရမယ်။ Group/Channel (အနုတ်ပါတဲ့ ID) မသုံးပါနဲ့၊ ပိုင်ရှင်ကိုယ်ပိုင် chat ပဲ။');
+        tgToken = tk; tgChat = ch;
+        await put('meta', { k: 'tgToken', v: tk });
+        await put('meta', { k: 'tgChat', v: ch });
+        tokIn.value = '';
+        status.textContent = '✅ သိမ်းထားပြီး (Token ...' + tk.slice(-4) + ')';
+        note(tmsg, 'သိမ်းပြီးပါပြီ။ "စမ်းပို့" နဲ့ စစ်ကြည့်ပါ။', 1);
+      } }, '💾 သိမ်းမည်');
+
+      const testBtn = h('button', { class: 'n', onclick: async () => {
+        if (!(await requireAdmin('Telegram စမ်းပို့ခြင်း'))) return;
+        note(tmsg, 'ပို့နေပါတယ်...', 1);
+        const r = await sendTelegram('✅ AUNG Gas POS — Telegram စမ်းပို့ခြင်း အောင်မြင်ပါတယ်။\n' + new Date().toLocaleString('en-GB'));
+        if (r.ok) note(tmsg, 'ပို့ပြီးပါပြီ။ Telegram ထဲမှာ စာရောက်မရောက် ကြည့်ပါ။', 1);
+        else note(tmsg, 'မပို့နိုင်ပါ: ' + r.err);
+      } }, '📨 စမ်းပို့');
+
+      const delBtn = h('button', { class: 'o', onclick: async () => {
+        if (!(await requireAdmin('Telegram ဆက်တင် ဖျက်ခြင်း'))) return;
+        tgToken = ''; tgChat = '';
+        await put('meta', { k: 'tgToken', v: '' });
+        await put('meta', { k: 'tgChat', v: '' });
+        chatIn.value = ''; tokIn.value = '';
+        status.textContent = 'မသတ်မှတ်ရသေးပါ';
+        note(tmsg, 'Telegram ဆက်တင် ဖျက်ပြီးပါပြီ။', 1);
+      } }, 'ဖျက်မည်');
+
+      return h('div', { class: 'card' },
+        h('b', {}, 'Telegram (Daily Report ပို့ရန် · Admin)'), h('br'),
+        h('small', {}, 'ပိုင်ရှင်ကိုယ်ပိုင် private chat ကိုပဲ ပို့ပါ။ Token က ဒီဖုန်းထဲမှာပဲ သိမ်းတယ်၊ backup / sync ထဲ မပါပါ။'), h('br'),
+        status,
+        h('label', {}, 'Bot Token'), tokIn,
+        h('label', {}, 'Chat ID'), chatIn,
+        h('div', { class: 'row', style: 'margin-top:8px' }, findBtn, saveBtn),
+        h('div', { class: 'row', style: 'margin-top:8px' }, testBtn, delBtn),
+        tmsg
+      );
     }
 
     function viewData() {
@@ -4341,6 +4436,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         h('div', { class: 'card' }, h('b', {}, 'Restore (backup ဖိုင်ကနေ ပြန်ထည့် · Admin)'), h('br'), h('small', {}, 'Admin PIN လိုအပ်ပါသည်။'), fi),
         staffManageCard(),
         h('div', { class: 'card' }, h('b', {}, 'Month Hard Lock (လချုပ် စာရင်းပိတ်ခြင်း · Admin)'), lockIn, lockBtn, h('div', { style: 'margin-top:6px' }, h('small', {}, 'ပိတ်ထားသော လများ: ' + (lockedMonths.length ? lockedMonths.join(', ') : 'မရှိသေးပါ')))),
+        tgSettingsCard(),
         h('div', { class: 'card' }, h('b', {}, 'ဘောင်ချာ ဆက်တင်'), h('label', {}, 'ခေါင်းစာ (ဖုန်း/လိပ်စာ)'), rh, h('label', {}, 'အောက်စာ'), rf, h('label', {}, 'စာလုံးအရွယ်'), rz, h('div', { class: 'row', style: 'margin-top:8px' }, rsb, rtb)),
         h('div', { class: 'card' }, h('b', {}, 'CSV ထုတ်ရန် (Google Sheets/Excel အတွက်)'), h('br'), cb('ရောင်းချမှု', csvSales), cb('ပစ္စည်း/လက်ကျန်', csvProducts), cb('ကြွေးစာရင်း', csvDebts), cb('စရိတ်', csvExp))
       );
