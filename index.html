@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev22</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev25</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -359,7 +359,7 @@
     // 1. VERSION-SAFE INDEXEDDB OPENER + SANDBOX MEMORY FALLBACK + CLOUD SYNC
     // =========================================================================
     const REQUIRED_STORES = ['products', 'sales', 'meta', 'gasEv', 'pays', 'stk', 'cf'];
-    const LOCAL_ONLY_META = new Set(['lastBackup', 'seeded', 'gas2', 'rollingSnapshots', 'preRestoreSnap', 'syncUrl', 'syncSecret', 'tgToken', 'tgChat', 'lastSyncAt', 'autoSync', 'adminPin', 'owner_auth', 'auto_snapshot_1', 'auto_snapshot_2', 'auto_snapshot_3']);
+    const LOCAL_ONLY_META = new Set(['lastBackup', 'seeded', 'gas2', 'rollingSnapshots', 'preRestoreSnap', 'syncUrl', 'syncSecret', 'tgToken', 'tgChat', 'tgPending', 'lastSyncAt', 'autoSync', 'adminPin', 'owner_auth', 'auto_snapshot_1', 'auto_snapshot_2', 'auto_snapshot_3']);
     let db = null;
     let useMemDb = false;
     const memStore = {};
@@ -411,6 +411,7 @@
     let autoSyncEnabled = false;
     let tgToken = '';
     let tgChat = '';
+    let tgPending = null;
 
     let isAdmin = false;
     let adminPin = '1234';
@@ -662,6 +663,7 @@
       else syncUrl = getSyncUrl();
       tgToken = String((mm.find(x => x.k === 'tgToken') || {}).v || '');
       tgChat = String((mm.find(x => x.k === 'tgChat') || {}).v || '');
+      tgPending = (mm.find(x => x.k === 'tgPending') || {}).v || null;
       const ss = (mm.find(x => x.k === 'syncSecret') || {}).v;
       if (ss !== undefined) syncSecret = ss || '';
       else syncSecret = getSyncSecret();
@@ -914,6 +916,14 @@
       const t1 = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).getTime();
       return t1 + Math.min(Math.floor((n.getTime() - t0) / 1000), 3600000);
     };
+    // v24-s67-dev24: ပိတ်ပြီးသားရက်ထဲ ငွေဝင်/ထွက် တိတ်တိတ်မဝင်စေရန် — တစ်ခါချင်း မေးတယ် (ပိတ်ပြီးရက်ကို မထိ)
+    async function closedDayGuard(at, what) {
+      const dk = dkey(at);
+      if (!cf.some(e => e.type === 'dayclose' && !e.voided && e.date === dk)) return { at, tag: '' };
+      const newAt = todayClosed() ? afterCloseAt() : Date.now();
+      const ok = await uiConfirm('🌙 ' + dk + ' စာရင်း ပိတ်ပြီးသား ဖြစ်ပါတယ် (ပိတ်ပြီးရက်ကို မပြောင်းပါ)။\n\n' + what + ' ကို ' + dkey(newAt) + ' ရက်စာရင်းထဲ "' + dk + ' အတွက်" မှတ်ချက်နဲ့ ထည့်မလား?');
+      return ok ? { at: newAt, tag: ' (' + dk + ' အတွက်)' } : null;
+    }
     const GL = { can: 'ဗူးဖြည့်အိုး', viss: 'ပိဿာဖြည့်အိုး' };
 
     const gasRemOf = c => c.cap + (c.adj || 0) - sales.reduce((a, s) => s.voided ? a : a + s.lines.reduce((b, l) => b + (l.alloc ? l.alloc.reduce((x, al) => x + (al.cyl === c.id ? al.viss : 0), 0) : (l.cylId === c.id ? l.gasViss || 0 : 0)), 0), 0);
@@ -2374,7 +2384,9 @@
         onclick: async () => {
           const a = parseFloat(am.value);
           if (!(a > 0)) return note(msg, 'ပမာဏ ထည့်ပါ။');
-          const at = stampAt(pd_.value);
+          const g = await closedDayGuard(stampAt(pd_.value), c.name + ' ဆီက ရငွေ ' + money(a));
+          if (!g) return;
+          const at = g.at;
           if (!(await guardMonthLock(at, msg))) return;
           const extra = a - c.bal;
           const qMsg = extra > 0.5
@@ -2383,7 +2395,7 @@
           if (!(await uiConfirm(qMsg))) return;
           pay.disabled = true;
           try {
-            const payRec = { id: uuid(), at, cust: c.name, amount: a, method: me.value };
+            const payRec = { id: uuid(), at, cust: c.name, amount: a, method: me.value, ...(g.tag ? { note: g.tag.trim() } : {}) };
             await add('pays', payRec);
             await reload();
             viewCustDetail(key);
@@ -2715,13 +2727,12 @@
         if (qtyRaw === null) return;
         const qty = Number(qtyRaw);
         if (!Number.isInteger(qty) || qty <= 0) return note(msg, 'ဗူးအရေအတွက်ကို ၁ ထက်မငယ်သော ကိန်းပြည့်ဖြင့် ထည့်ပါ။');
-        const costRaw = await uiPrompt('ဗူးခွံတစ်ဗူး ဝယ်ဈေး (ကျပ်)', String(Number(p.buyPrice) || 3500), 'number');
+        const lastBuy = stk.filter(e => e.pid === p.id && e.type === 'buy' && !e.voided && Number(e.cost) > 0).sort((a, b) => b.at - a.at)[0];
+        const costRaw = await uiPrompt('ဗူးခွံတစ်ဗူး ဝယ်ဈေး (ကျပ်)\nလက်ကျန်ဗူးခွံ ရှိနေရင် ဈေးအသစ်နဲ့ ပျမ်းမျှအရင်း အလိုအလျောက် တွက်ပေးပါမယ်', String(lastBuy ? Number(lastBuy.cost) : (Number(p.buyPrice) || 3500)), 'number');
         if (costRaw === null) return;
         const cost = Number(costRaw);
         if (!Number.isFinite(cost) || cost <= 0) return note(msg, 'ဗူးခွံဝယ်ဈေးကို 0 ထက်ကြီးသော ငွေပမာဏ ထည့်ပါ။');
         const filledQty = stockOf(medianFilled);
-        if ((st > 0 || filledQty !== 0) && Math.abs(cost - (Number(p.buyPrice) || 3500)) > 0.001)
-          return note(msg, 'ဗူးခွံအလွတ် သို့မဟုတ် ဖြည့်ပြီးသားဗူး လက်ကျန်ရှိနေသဖြင့် ဝယ်ဈေးအသစ်ဖြင့် အရင်လက်ကျန်ကို ပြန်မတန်ဖိုးသတ်မှတ်နိုင်ပါ။ လက်ကျန် ၂ မျိုးလုံး သုညဖြစ်မှ ဈေးပြင်ပါ။');
         const ch = await uiPrompt('ငွေပေးချေမှု ရွေးပါ\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay\n5 = အကြွေးဝယ် (ပေးရန်ကျန်စာရင်းထဲ ထည့်မည်)', '1', 'number');
         if (ch === null) return;
         const method = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch).trim()] || null;
@@ -2729,13 +2740,15 @@
         if (!method && !credit) return note(msg, 'ငွေပေးချေမှု ၁ မှ ၅ အထိ ရွေးပါ။');
         const total = qty * cost, now = Date.now();
         if (!(await guardMonthLock(now, msg))) return;
-        const confirm = 'Median ဗူးခွံအလွတ် ' + qty + ' ဗူး ဝယ်ယူမှု\nတစ်ဗူး ' + money(cost) + '\nစုစုပေါင်း ' + money(total) + '\n' + (credit ? 'အကြွေးဝယ် — ပေးရန်ကျန်စာရင်းထဲ ထည့်မည်။' : PAY[method] + ' မှ ငွေထွက်မည်။') + '\n\nInventory ပိုင်ဆိုင်မှုအဖြစ်သာ မှတ်မည်ဖြစ်ပြီး P&L အသုံးစရိတ်မဟုတ်ပါ။ မှတ်မလား?';
+        const oldShellC = Number(p.buyPrice) || 3500;
+        const newShellC = st > 0 ? Math.round(((st * oldShellC + qty * cost) / (st + qty)) * 100) / 100 : cost;
+        const confirm = (st > 0 && Math.abs(newShellC - oldShellC) > 0.001 ? 'ဗူးခွံ လက်ကျန် ' + st + ' ဗူး (အရင်း ' + money(oldShellC) + ') နဲ့ ပေါင်းပြီး ပျမ်းမျှအရင်း ' + money(newShellC) + ' ဖြစ်မယ်\n\n' : '') + 'Median ဗူးခွံအလွတ် ' + qty + ' ဗူး ဝယ်ယူမှု\nတစ်ဗူး ' + money(cost) + '\nစုစုပေါင်း ' + money(total) + '\n' + (credit ? 'အကြွေးဝယ် — ပေးရန်ကျန်စာရင်းထဲ ထည့်မည်။' : PAY[method] + ' မှ ငွေထွက်မည်။') + '\n\nInventory ပိုင်ဆိုင်မှုအဖြစ်သာ မှတ်မည်ဖြစ်ပြီး P&L အသုံးစရိတ်မဟုတ်ပါ။ မှတ်မလား?';
         if (!(await uiConfirm(confirm))) return;
         const stockId = uuid();
         try {
           await run(['stk', 'products', 'cf'], 'readwrite', t => {
             t.objectStore('stk').add({ id: stockId, at: now, pid: p.id, name: p.name, type: 'buy', qty, cost, totalCost: total, payCh: method || 'credit', paid: !credit, isInventoryAsset: true });
-            if (st === 0) t.objectStore('products').put({ ...p, buyPrice: cost });
+            t.objectStore('products').put({ ...p, buyPrice: newShellC, priceUpdatedAt: now });
             if (!credit) t.objectStore('cf').add({ id: uuid(), at: now, type: 'invbuy', desc: 'Median ဗူးခွံ Inventory ဝယ်ယူမှု × ' + qty + ' ဗူး', amt: total, m: method, linkedStkId: stockId });
           });
           await reload(); viewProducts();
@@ -2760,10 +2773,11 @@
         const shellCost = Number(medianShell.buyPrice);
         if (!Number.isFinite(shellCost) || shellCost <= 0) return note(msg, 'ဗူးခွံဝယ်ဈေး မမှန်ပါ။ ဗူးခွံဝယ်ဈေးကို အရင်စစ်ပါ။');
         const unitCost = shellCost + MEDIAN_FILL_COST;
-        if (filledQty !== 0 && Math.abs((Number(medianFilled.buyPrice) || 0) - unitCost) > 0.001) return note(msg, 'ဖြည့်ပြီးသား Median ဗူး လက်ကျန်ရှိနေပြီး အရင်းဈေး မတူနေပါသည်။ လက်ကျန်အားလုံး ရောင်းပြီး သုညဖြစ်မှ အရင်းအသစ်ဖြင့် ထပ်ဖြည့်ပါ။');
+        const filledOldC = Number(medianFilled.buyPrice) || 0;
+        const newFilledC = (filledQty > 0 && filledOldC > 0) ? Math.round(((filledQty * filledOldC + qty * unitCost) / (filledQty + qty)) * 100) / 100 : unitCost;
         const now = Date.now();
         if (!(await guardMonthLock(now, msg))) return;
-        const confirm = 'Median Gas ဗူးသစ် ' + qty + ' ဗူး ဖြည့်မည်။\nဗူးခွံအလွတ် −' + qty + ' ဗူး\nဖြည့်ပြီးသားဗူး +' + qty + ' ဗူး\nဗူးဖြည့်အိုး (' + (canCyl.agent || 'Can-Refill') + ') −' + useViss + ' viss\nတစ်ဗူးအရင်း: ' + money(shellCost) + ' + ' + money(MEDIAN_FILL_COST) + ' = ' + money(unitCost) + '\n\nဤသည် Inventory ပြောင်းလဲမှုသာဖြစ်ပြီး အရောင်း၊ Cash Flow နှင့် P&L Expense ကို မထိခိုက်ပါ။ ဆက်လုပ်မလား?';
+        const confirm = (filledQty > 0 && Math.abs(newFilledC - unitCost) > 0.001 ? 'ဖြည့်ပြီးသား လက်ကျန် ' + r2(filledQty) + ' ဗူး (အရင်း ' + money(filledOldC) + ') နဲ့ ပေါင်းပြီး ပျမ်းမျှအရင်း ' + money(newFilledC) + ' ဖြစ်မယ်\n\n' : '') + 'Median Gas ဗူးသစ် ' + qty + ' ဗူး ဖြည့်မည်။\nဗူးခွံအလွတ် −' + qty + ' ဗူး\nဖြည့်ပြီးသားဗူး +' + qty + ' ဗူး\nဗူးဖြည့်အိုး (' + (canCyl.agent || 'Can-Refill') + ') −' + useViss + ' viss\nတစ်ဗူးအရင်း: ' + money(shellCost) + ' + ' + money(MEDIAN_FILL_COST) + ' = ' + money(unitCost) + '\n\nဤသည် Inventory ပြောင်းလဲမှုသာဖြစ်ပြီး အရောင်း၊ Cash Flow နှင့် P&L Expense ကို မထိခိုက်ပါ။ ဆက်လုပ်မလား?';
         if (!(await uiConfirm(confirm))) return;
         const eventId = uuid(); fillMedian.disabled = true;
         try {
@@ -2772,7 +2786,7 @@
             st.add({ id: uuid(), at: now, pid: medianShell.id, name: medianShell.name, type: 'adjust', qty: -qty, cost: shellCost, reason: 'median_fill', refId: eventId, note: 'Median ဗူးသစ်ဖြည့်မှု — ဗူးခွံအလွတ်မှ ထုတ်' });
             st.add({ id: uuid(), at: now, pid: medianFilled.id, name: medianFilled.name, type: 'adjust', qty, cost: unitCost, reason: 'median_fill', refId: eventId, note: 'Median ဗူးသစ်ဖြည့်မှု — ဖြည့်ပြီးသား stock ထဲ ထည့်' });
             t.objectStore('gasEv').put({ ...canCyl, adj: (canCyl.adj || 0) - useViss, log: [...(canCyl.log || []), { at: now, t: 'Median Gas ဗူးသစ် ' + qty + ' ဗူးဖြည့် · −' + useViss + ' viss' }] });
-            t.objectStore('products').put({ ...medianFilled, buyPrice: unitCost });
+            t.objectStore('products').put({ ...medianFilled, buyPrice: newFilledC });
           });
           await reload(); viewProducts();
           note($('#app').querySelector('.msg') || msg, 'Median Gas ဗူးသစ် ' + qty + ' ဗူး ဖြည့်ပြီးပါပြီ။ ဗူးခွံ ' + r2(emptyQty - qty) + ' ဗူး၊ ဖြည့်ပြီးသား ' + r2(filledQty + qty) + ' ဗူး၊ ဗူးဖြည့်အိုး ' + r2(tankViss - useViss) + ' viss ကျန်ပါမယ်။', 1);
@@ -2782,7 +2796,7 @@
       const editMedianShellPrice = async () => {
         if (!medianShell || !medianFilled) return;
         const shellQty = stockOf(medianShell), filledQty = stockOf(medianFilled);
-        if (shellQty !== 0 || filledQty !== 0) return note(msg, 'လက်ရှိ ဗူးခွံအလွတ်နှင့် ဖြည့်ပြီးသားဗူး လက်ကျန် ၂ မျိုးလုံး သုညဖြစ်မှ ဗူးခွံဝယ်ဈေးပြင်နိုင်ပါမည်။ လက်ကျန်အရင်းကို နောက်ပြန်မပြောင်းစေရန် ကာကွယ်ထားခြင်းဖြစ်ပါတယ်။');
+        if (shellQty !== 0 || filledQty !== 0) return note(msg, 'လက်ရှိ ဗူးခွံအလွတ်နှင့် ဖြည့်ပြီးသားဗူး လက်ကျန် ၂ မျိုးလုံး သုညဖြစ်မှ ဗူးခွံဝယ်ဈေးပြင်နိုင်ပါမည်။ လက်ကျန်အရင်းကို နောက်ပြန်မပြောင်းစေရန် ကာကွယ်ထားခြင်းဖြစ်ပါတယ်။ ဈေးသစ်နဲ့ ဝယ်ချင်ရင် "ဝယ်" ခလုတ်ကို သုံးပါ — လက်ကျန်နဲ့ ပျမ်းမျှအရင်း အလိုအလျောက် တွက်ပေးပါမယ်။');
         const raw = await uiPrompt('ဗူးခွံအလွတ် တစ်ဗူး ဝယ်ဈေးအသစ် (ကျပ်)\nဖြည့်ပြီးသားဗူး အရင်းအသစ် = ဤဈေး + ၂,၅၀၀ ကျပ်', String(Number(medianShell.buyPrice) || 3500), 'number');
         if (raw === null) return;
         const price = Number(raw);
@@ -2799,6 +2813,18 @@
           note($('#app').querySelector('.msg') || msg, 'ဗူးခွံဝယ်ဈေးနှင့် ဖြည့်ပြီးသားဗူး အရင်းအသစ်ကို ပြင်ပြီးပါပြီ။', 1);
         } catch (e) { note(msg, 'ဝယ်ဈေး မပြင်နိုင်ပါ: ' + (e && e.message || e)); }
       };
+
+      // v24-s67-dev25: Median ဖြည့်ပြီးသားဗူး ရောင်းဈေးပဲ ပြင် (လက်ကျန်/အရင်း/ငွေစာရင်း မထိ)
+      const medianSellBtn = p => h('button', { class: 'n', onclick: async () => {
+        if (!(await requireAdmin('Median ရောင်းဈေးပြင်ခြင်း'))) return;
+        const sv = await uiPrompt('Median Gas ဗူးသစ် ရောင်းဈေးအသစ် (ကျပ်/ဗူး)\nရောင်းဈေးပဲ ပြောင်းမယ် — လက်ကျန်၊ အရင်း၊ ငွေစာရင်း မထိပါ', String(Number(p.sellPrice) || ''), 'number');
+        if (sv === null) return;
+        const sp = parseFloat(sv);
+        if (!(sp > 0)) return note(msg, 'ရောင်းဈေးကို 0 ထက်ကြီးတဲ့ ငွေပမာဏ ထည့်ပါ။');
+        if (sp === Number(p.sellPrice)) return note(msg, 'ဈေး မပြောင်းပါ။');
+        if (!(await uiConfirm(p.name + '\nရောင်းဈေး ' + money(Number(p.sellPrice) || 0) + ' → ' + money(sp) + '\nဈေးပဲ သိမ်းမယ် (လက်ကျန်/အရင်း/ငွေ မထိ)။ မှတ်မလား?'))) return;
+        try { await put('products', { ...p, sellPrice: sp, priceUpdatedAt: Date.now(), at: Date.now() }); await reload(); draw(); note(msg, p.name + ' ရောင်းဈေး သိမ်းပြီးပါပြီ။', 1); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
+      } }, 'ရောင်းဈေးပြင်');
 
       const medianPanel = medianShell && medianFilled ? h('div', { class: 'card' },
         h('b', {}, 'Median Gas ဗူးသစ် Inventory'),
@@ -2949,7 +2975,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         const badge = p.gas ? h('small', {}, '(Gas စာရင်း tab မှာ ကြည့်ပါ)') : p.o2 === 'refill' ? h('small', {}, '(Oxygen tab မှာ ကြည့်ပါ)') : st === null ? h('small', { style: 'color:#9A4308' }, 'လက်ကျန် မရေတွက်ရသေး' + priceInfo) : h('b', { style: 'color:' + (st <= 0 ? 'var(--red)' : 'var(--ok)') }, 'လက်ကျန် ' + r2(st) + ' ' + p.unit + priceInfo);
         return h('div', { class: 'li', style: 'flex-wrap:wrap' },
           h('span', { style: 'flex:1 1 55%' }, p.name, p.sample ? h('span', { class: 'tag' }, 'နမူနာ') : '', h('br'), h('small', {}, p.cat + ' · ' + p.unit), h('br'), badge),
-          h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, ...((p.gas || p.o2 === 'refill' || p.medianRole === 'filled') ? [] : [buy]), ...((p.gas || p.o2 === 'refill') ? [] : [cnt]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [ret]), ...(p.gas || p.medianRole ? [] : [un_]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [pr_]), ...(p.medianRole === 'shell' ? [h('button', { class: 'n', onclick: editMedianShellPrice }, 'ဗူးခွံဝယ်ဈေးပြင်')] : []), dl_)
+          h('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, ...((p.gas || p.o2 === 'refill' || p.medianRole === 'filled') ? [] : [buy]), ...((p.gas || p.o2 === 'refill') ? [] : [cnt]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [ret]), ...(p.gas || p.medianRole ? [] : [un_]), ...((p.gas || p.o2 === 'refill' || p.medianRole) ? [] : [pr_]), ...(p.medianRole === 'shell' ? [h('button', { class: 'n', onclick: editMedianShellPrice }, 'ဗူးခွံဝယ်ဈေးပြင်')] : []), ...(p.medianRole === 'filled' ? [medianSellBtn(p)] : []), dl_)
         );
       };
 
@@ -3734,7 +3760,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev22 (telegram)';
+    const APP_VER = 'v24-s67-dev25 (median price)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4031,6 +4057,66 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       const m = (j.result || []).map(u => u.message || u.edited_message)
         .filter(x => x && x.chat && x.chat.type === 'private').pop();
       return m ? { id: String(m.chat.id), name: [m.chat.first_name, m.chat.last_name].filter(Boolean).join(' ') } : null;
+    }
+
+    // v24-s67-dev23: စာရင်းပိတ်ပြီးရင် Daily Report + Backup ကို Telegram သို့ auto ပို့
+    async function tgFetch(method, body, ms) {
+      const ctl = new AbortController();
+      const tm = setTimeout(() => ctl.abort(), ms || 30000);
+      try {
+        const r = await fetch('https://api.telegram.org/bot' + tgToken + '/' + method, { method: 'POST', body, signal: ctl.signal });
+        const j = await r.json();
+        return j.ok ? { ok: true } : { ok: false, err: j.description || 'Telegram က လက်မခံပါ' };
+      } catch (e) {
+        return { ok: false, net: true, err: 'ဆက်သွယ်မရပါ' };
+      } finally { clearTimeout(tm); }
+    }
+
+    async function tgSendBackup(caption) {
+      try {
+        const d = await dumpAll();
+        const fd = new FormData();
+        fd.append('chat_id', tgChat);
+        fd.append('caption', caption);
+        fd.append('document', new Blob([JSON.stringify(d)], { type: 'application/json' }), 'aung-pos-backup-' + fstamp() + '.json');
+        return await tgFetch('sendDocument', fd, 90000);
+      } catch (e) {
+        return { ok: false, err: 'Backup မဆောက်နိုင်ပါ: ' + (e && e.message || e) };
+      }
+    }
+
+    // စာရင်းပိတ်ပြီးချိန်နဲ့ "ပြန်ပို့" ခလုတ် နှစ်ခုလုံးက ဒီ function ကိုပဲ သုံးတယ်
+    async function tgRunPending(p) {
+      if (!tgToken || !tgChat) return { left: true, bad: ['Telegram မသတ်မှတ်ရသေးပါ'] };
+      const bad = [];
+      let netFail = false;
+      if (p.rep) {
+        const r = await tgFetch('sendMessage', new URLSearchParams({ chat_id: tgChat, text: p.text }), 30000);
+        if (r.ok) p.rep = false; else { bad.push('Daily Report: ' + r.err); netFail = !!r.net; }
+      }
+      if (p.bak && !netFail) {
+        const r = await tgSendBackup('AUNG POS Backup · ' + p.date);
+        if (r.ok) p.bak = false; else bad.push('Backup: ' + r.err);
+      }
+      const left = !!(p.rep || p.bak);
+      tgPending = left ? p : null;
+      try { await put('meta', { k: 'tgPending', v: left ? p : '' }); } catch (e) {}
+      return { left, bad };
+    }
+
+    function tgPendingBox() {
+      if (!tgPending) return '';
+      const box = h('div');
+      const what = [tgPending.rep ? 'Daily Report' : '', tgPending.bak ? 'Backup ဖိုင်' : ''].filter(Boolean).join(' + ');
+      const btn = h('button', { class: 'n', onclick: async () => {
+        if (!(await requireAdmin('Telegram ပြန်ပို့ခြင်း'))) return;
+        btn.disabled = true;
+        note(box, 'ပို့နေပါတယ်...', 1);
+        const rr = await tgRunPending(tgPending);
+        if (rr.left) { btn.disabled = false; note(box, 'ပို့မရသေးပါ: ' + rr.bad.join('၊ ')); }
+        else note(box, '✅ Telegram သို့ ပို့ပြီးပါပြီ။', 1);
+      } }, '📨 ပြန်ပို့');
+      return h('div', { class: 'msg e' }, '⚠ Telegram သို့ ပို့ရန်ကျန်နေသေးတယ် (' + tgPending.date + '): ' + what, h('br'), btn, box);
     }
 
     function tgSettingsCard() {
@@ -4879,14 +4965,16 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             const d = ds.value.trim() || (staffRec ? 'ကြိုငွေ — ' + staffRec.name : '');
             if (!d) return note(msg, 'အကြောင်းအရာ ထည့်ပါ။');
             if (!(a > 0)) return note(msg, 'ငွေပမာဏ ထည့်ပါ (0 ထက်ကြီးရမယ်)။');
-            const at = stampAt(dI.value);
+            const g = await closedDayGuard(stampAt(dI.value), ECAT[cs.value] + ' · ' + money(a));
+            if (!g) return;
+            const at = g.at;
             if (!(await guardMonthLock(at, msg))) return;
             if (!(await uiConfirm(ECAT[cs.value] + ' · ' + d + ' · ' + money(a) + ' (' + PAY[ms.value] + ')' + ' မှတ်မလား?'))) return;
             bt.disabled = true;
             try {
-              await add('cf', { id: uuid(), at, type: 'exp', desc: d, cat: cs.value, amt: a, m: ms.value, isRentPayment: rentCb.checked, ...(staffRec ? { staff: staffRec.name, staffId: staffRec.id } : {}) });
+              await add('cf', { id: uuid(), at, type: 'exp', desc: d + g.tag, cat: cs.value, amt: a, m: ms.value, isRentPayment: rentCb.checked, ...(staffRec ? { staff: staffRec.name, staffId: staffRec.id } : {}) });
               await reload();
-              viewExp(dI.value, 1);
+              viewExp(g.tag ? dkey(at) : dI.value, 1);
             } catch (e) { bt.disabled = false; note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); }
           }
         }, 'စရိတ် မှတ်မည်');
@@ -4933,7 +5021,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
                     const ch = await uiPrompt(item.title + ' — ' + money(payAmt) + ' ကို ဘာနဲ့ ဆပ်မလဲ' + payText + '?\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
                     const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
                     if (!pm) return;
-                    const now = Date.now();
+                    const g = await closedDayGuard(Date.now(), item.title + ' ပြန်ဆပ် ' + money(payAmt)); if (!g) return;
+                    const now = g.at;
                     if (!(await guardMonthLock(now, msg))) return;
                     const leftAfter = item.amt - payAmt, full = leftAfter <= 0.5;
                     if (!(await uiConfirm(item.title + ' အကြွေး ' + money(payAmt) + ' (' + PAY[pm] + ') ပြန်ဆပ်ပြီးကြောင်း မှတ်မလား?' + (full ? '' : '\n(ကျန်ငွေ ' + money(leftAfter) + ' ဆက်ကျန်မယ်)')))) return;
@@ -4944,7 +5033,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
                         t.objectStore(storeName).put({ ...item.raw, payments: [...(item.raw.payments || []), { at: now, m: pm, a: payAmt }], paidAt: now, ...(full ? { paid: true, paidMethod: pm } : {}) });
                         t.objectStore('cf').add({
                           id: uuid(), at: now, type: item.raw && item.raw.isInventoryAsset ? 'invbuy' : 'exp',
-                          desc: (item.raw && item.raw.isInventoryAsset ? 'Inventory အကြွေးပြန်ဆပ် (' : 'အကြွေးပြန်ဆပ် (') + item.title + ')' + (full ? '' : ' — တစ်ပိုင်း'),
+                          desc: (item.raw && item.raw.isInventoryAsset ? 'Inventory အကြွေးပြန်ဆပ် (' : 'အကြွေးပြန်ဆပ် (') + item.title + ')' + (full ? '' : ' — တစ်ပိုင်း') + g.tag,
                           ...(item.raw && item.raw.isInventoryAsset ? {} : { cat: 'factory' }), amt: payAmt, m: pm,
                           ...(item.kind === 'gas' ? { linkedGasEvId: item.id } : { linkedStkId: item.id })
                         });
@@ -5060,10 +5149,12 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             const ld = lenderIn.value.trim(), a = parseFloat(amtIn.value);
             if (!ld) return note(msg, 'ဘယ်သူ့ဆီက ယူလဲ နာမည်ထည့်ပါ။');
             if (!(a > 0)) return note(msg, 'ငွေပမာဏ ထည့်ပါ။');
+            const g = await closedDayGuard(Date.now(), ld + ' ဆီက ' + money(a));
+            if (!g) return;
             if (!(await uiConfirm(ld + ' ဆီက ' + money(a) + ' (' + PAY[mIn.value] + ') ယာယီယူသုံးတာ မှတ်မလား?' + (dueIn.value ? '\nပြန်ပေးရမည့်ရက်: ' + dueIn.value : '')))) return;
             addLoanBtn.disabled = true;
             try {
-              await add('cf', { id: uuid(), at: Date.now(), type: 'loan', lender: ld, amt: a, m: mIn.value, due: dueIn.value || '', note: noteIn.value.trim(), repaid: false });
+              await add('cf', { id: uuid(), at: g.at, type: 'loan', lender: ld, amt: a, m: mIn.value, due: dueIn.value || '', note: (noteIn.value.trim() + g.tag).trim(), repaid: false });
               await reload();
               viewExp(dv, 2);
               note(msg, 'ယာယီချေးငွေ မှတ်ပြီးပါပြီ — ' + PAY[mIn.value] + ' လက်ကျန်ထဲ ပေါင်းထည့်ပေးပြီးပါပြီ (အရောင်းစာရင်းထဲ မရောပါ)။', 1);
@@ -5156,10 +5247,12 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             if (!(a > 0)) return note(msg, 'ငွေပမာဏ ထည့်ပါ။');
             const available = curBalOf(f);
             if (a > available + 0.001) return note(msg, 'လက်ကျန်ငွေ မလုံလောက်ပါ။ ရနိုင်သောလက်ကျန်: ' + money(available));
+            const g = await closedDayGuard(Date.now(), accountLabel(f) + ' → ' + accountLabel(t) + ' ငွေလွှဲ ' + money(a));
+            if (!g) return;
             if (!(await uiConfirm(accountLabel(f) + ' ထဲက ' + money(a) + ' ကို ထုတ်ပြီး ' + accountLabel(t) + ' ထဲ ပြောင်းထည့်မလား?\\n(ဆိုင်ပိုင်ငွေစာရင်းအတွင်း ပြောင်းရွှေ့ခြင်းသာဖြစ်ပြီး အရောင်း/စရိတ်/P&L မထိခိုက်ပါ)'))) return;
             xferBtn.disabled = true;
             try {
-              await add('cf', { id: uuid(), at: Date.now(), type: 'xfer', from: f, to: t, amt: a, note: noteIn.value.trim() });
+              await add('cf', { id: uuid(), at: g.at, type: 'xfer', from: f, to: t, amt: a, note: (noteIn.value.trim() + g.tag).trim() });
               await reload();
               viewExp(dv, 3);
               note(msg, accountLabel(f) + ' မှ ' + accountLabel(t) + ' သို့ ' + money(a) + ' ပြောင်းထည့်ပြီးပါပြီ။', 1);
@@ -5430,7 +5523,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           const ch = await uiPrompt(st.name + ' — ' + ym + ' လစာ လက်ထဲရမည့်ငွေ ' + money(c.net) + ' ကို ဘာနဲ့ ပေးမလဲ\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
           const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
           if (!pm) return;
-          const now = Date.now();
+          const g = await closedDayGuard(Date.now(), st.name + ' လစာ ' + money(c.net)); if (!g) return;
+          const now = g.at;
           if (!(await guardMonthLock(now, msg))) return;
           if (!(await uiConfirm(st.name + ' ၏ ' + ym + ' လ လစာ ' + money(c.net) + ' (' + PAY[pm] + ') ပေးပြီးကြောင်း မှတ်မလား?\n(ရပိုင်ငွေ ' + money(c.gross) + ' − နှုတ် ' + money(c.extraDed + c.advDeduct) + ')'))) return;
           const payId = 'payroll-' + ym + '-' + st.id;
@@ -5441,7 +5535,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             await run('cf', 'readwrite', t => {
               const os = t.objectStore('cf');
               os.put({ id: payId, type: 'payroll', at: now, ym, staffId: st.id, staff: st.name, inp: { ...inp }, status: 'paid', calc: snap, m: pm, paidAt: now, expId, settleId, dwIds: c.dwRows.map(w => w.id) });
-              if (expId) os.add({ id: expId, at: now + 1, type: 'exp', desc: 'လစာ — ' + st.name + ' (' + ym + ')', cat: 'salary', amt: c.net, m: pm, staff: st.name, staffId: st.id, payrollId: payId });
+              if (expId) os.add({ id: expId, at: now + 1, type: 'exp', desc: 'လစာ — ' + st.name + ' (' + ym + ')' + g.tag, cat: 'salary', amt: c.net, m: pm, staff: st.name, staffId: st.id, payrollId: payId });
               c.dwRows.forEach(w => os.put({ ...w, paid: true, paidAt: now, settleId, payrollId: payId }));
               if (settleId) os.add({ id: settleId, at: now, type: 'deliv_settle', staff: st.name, ways: c.dwWays, amt: c.dwAmt, m: pm, viaPayroll: true, payrollId: payId });
             });
@@ -6039,12 +6133,19 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
               return note(msg, 'စာရင်းပိတ်မအောင်မြင်ပါ။ ' + (err && err.message || err));
             }
             await reload();
+            let tgNote = '';
+            if (tgToken && tgChat) {
+              note(msg, 'စာရင်းပိတ်ပြီးပါပြီ။ Telegram သို့ ပို့နေပါတယ်...', 1);
+              const rr = await tgRunPending({ date: k, text: buildDailyReport(), rep: true, bak: true });
+              tgNote = rr.left ? ' ⚠ Telegram သို့ မပို့နိုင်သေးပါ (' + rr.bad.join('၊ ') + ') — အပေါ်က "ပြန်ပို့" ခလုတ်နဲ့ နောက်မှ ပို့ပါ။' : ' 📨 Daily Report + Backup ကို Telegram သို့ ပို့ပြီးပါပြီ။';
+            }
             viewReport(k, 5);
-            note(msg, 'ယနေ့ (' + k + ') စာရင်း ပိတ်သိမ်းပြီး လက်ကျန်အိုး ပိဿာများနှင့် ငွေလက်ကျန်များကို မနက်ဖြန် အဖွင့်စာရင်းအဖြစ် သိမ်းဆည်းပြီးပါပြီ။', 1);
+            note(msg, 'ယနေ့ (' + k + ') စာရင်း ပိတ်သိမ်းပြီး လက်ကျန်အိုး ပိဿာများနှင့် ငွေလက်ကျန်များကို မနက်ဖြန် အဖွင့်စာရင်းအဖြစ် သိမ်းဆည်းပြီးပါပြီ။' + tgNote, 1);
           }
         }, 'လက်ကျန်ချိန်ညှိပြီး ယနေ့စာရင်း ပိတ်မည်');
 
         body = [
+          tgPendingBox(),
           h('div', { class:'card' },
             h('b', {}, '၀။ မနက်ဖွင့် Cash Drawer — ငွေစက္ကူအလိုက် ရေတွက်ရန်'),
             h('small', {}, previousDayClose ? 'မနေ့ ('+prevDateKey+') Closing ငွေစက္ကူအရေအတွက်ကို အလိုအလျောက်ယူထားပါသည်။ ယနေ့အမှန်တကယ် အဖွင့်ငွေနဲ့ မတူပါက ပြင်ပြီး သိမ်းနိုင်သည်။ မနေ့က Closing မှတ်တမ်းကို မပြောင်းပါ။' : 'မနေ့က Closing မှတ်တမ်းမတွေ့ပါ။ ယနေ့မနက် အမှန်တကယ်ရှိသော ငွေစက္ကူအရေအတွက်ကို ထည့်ပါ။'),
@@ -6360,7 +6461,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
               );
               const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
               if (!pm) return;
-              const now = Date.now();
+              const g = await closedDayGuard(Date.now(), grp.staff + ' Way ခ ' + money(grp.totalAmt)); if (!g) return;
+              const now = g.at;
               if (!(await guardMonthLock(now, msg))) return;
               if (!(await uiConfirm(grp.staff + ' ကို Way ခ ' + money(grp.totalAmt) + ' (' + PAY[pm] + ') ရှင်းပြီးကြောင်း မှတ်မလား?'))) return;
 
@@ -6375,7 +6477,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
                 if (dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && grp.totalAmt > 0) {
                   os.add({
                     id: uuid(), at: now + 1, type: 'exp',
-                    desc: 'Delivery Way ခ (' + grp.staff + ' · ' + grp.totalWays + ' ခေါက်)',
+                    desc: 'Delivery Way ခ (' + grp.staff + ' · ' + grp.totalWays + ' ခေါက်)' + g.tag,
                     cat: 'transport', amt: grp.totalAmt, m: pm, linkedSettleId: settleId
                   });
                 }
@@ -7023,10 +7125,11 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             const ch = await uiPrompt('ဘာနဲ့ပေးလိုက်လဲ (နံပါတ်ရိုက်ပါ — အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '2', 'number');
             const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
             if (!pm) return;
-            const now = Date.now();
+            const g = await closedDayGuard(Date.now(), 'O2 စက်ရုံငွေရှင်း ' + money(amt)); if (!g) return;
+            const now = g.at;
             if (!(await guardMonthLock(now, msg))) return;
             if (!(await uiConfirm(o2Month + ' လကုန် စက်ရုံငွေရှင်း ' + money(amt) + ' (' + PAY[pm] + ') မှတ်မလား?'))) return;
-            await add('cf', { id: uuid(), at: now, type: 'exp', desc: 'O2 စက်ရုံငွေရှင်း (' + o2Month + ')', cat: 'factory', amt, m: pm, isO2Factory: true, facMonth: o2Month });
+            await add('cf', { id: uuid(), at: now, type: 'exp', desc: 'O2 စက်ရုံငွေရှင်း (' + o2Month + ')' + g.tag, cat: 'factory', amt, m: pm, isO2Factory: true, facMonth: o2Month });
             await reload();
             viewOxy();
             note(msg, o2Month + ' လကုန် စက်ရုံငွေရှင်း ' + money(amt) + ' (' + PAY[pm] + ') အသုံးစရိတ်စာရင်းထဲ မှတ်ပြီးပါပြီ။', 1);
@@ -7138,7 +7241,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
                         const ch = await uiPrompt('ဘောင်ချာကျန် ' + money(bill) + ' ကို ဘာနဲ့ရှင်းလိုက်လဲ (အသုံးစရိတ်စာရင်းထဲ တန်းဝင်ပါမည်)?\n1 = ငွေသား\n2 = KPay\n3 = Wave Pay\n4 = AyA Pay', '1', 'number');
                         const pm = ({ '1': 'cash', '2': 'kpay', '3': 'wave', '4': 'aya' })[String(ch || '').trim()];
                         if (!pm) return;
-                        const now = Date.now();
+                        const g = await closedDayGuard(Date.now(), 'O2 အပိုင်အိုး ဘောင်ချာရှင်း ' + money(bill)); if (!g) return;
+                        const now = g.at;
                         if (!(await guardMonthLock(now, msg))) return;
                         if (!(await uiConfirm(fmtLogDate(dkey(r.at)) + ' အပိုင်အိုး ဘောင်ချာကျန် ' + money(bill) + ' (' + PAY[pm] + ') ရှင်းပြီးကြောင်း မှတ်မလား?'))) return;
                         await run(['stk', 'cf'], 'readwrite', t => {
@@ -7146,7 +7250,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
                           if (dkey(now) >= AUTO_EXP_EFFECTIVE_DATE) {
                             t.objectStore('cf').add({
                               id: uuid(), at: now, type: 'exp',
-                              desc: 'O2 အပိုင်အိုး ဘောင်ချာကျန်ရှင်း (' + fmtLogDate(dkey(r.at)) + ')',
+                              desc: 'O2 အပိုင်အိုး ဘောင်ချာကျန်ရှင်း (' + fmtLogDate(dkey(r.at)) + ')' + g.tag,
                               cat: 'factory', amt: bill, m: pm, isO2Own: true, o2OwnId: r.id
                             });
                           }
