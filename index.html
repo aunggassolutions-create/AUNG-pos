@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev25</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev26</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1378,6 +1378,7 @@
           h('div', { class: 'nm' }, l.name),
           line(l.qty + ' ' + l.unit + (l.foc ? '' : ' × ' + Math.round(l.price).toLocaleString('en-US')), l.foc ? 'FOC' : Math.round(amt(l)).toLocaleString('en-US'), 'b')
         )),
+        s.repairNote ? h('div', { class: 'c', style: 'font-size:0.9em;margin-top:4px' }, '🔧 ' + s.repairNote) : '',
         h('div', { class: 'ss' }),
         ...(discOf(s) > 0
           ? [line('ပေါင်းချုပ်', money(grossOf(s))), line('လျှော့ငွေ', '− ' + money(discOf(s))), line('ပေးရမည်', money(stotal(s)), 'tt')]
@@ -1714,10 +1715,12 @@
       // v24-s67-dev8: Repair Service lines need the repairer (for commission); no whole-bill discount on repair bills.
       const isRepairLine = l => /repair service/i.test((l && l.name) || '');
       const repairSel = h('select', {}, [h('option', { value: '' }, '— ပြင်တဲ့သူ ရွေးပါ —'), ...staffList.filter(s => s.active !== false).map(s => h('option', { value: s.name }, s.name))]);
+      const repairNoteIn = h('input', { type: 'text', placeholder: 'ဘာပြင်လဲ (ဥပမာ — မီးဖိုခေါင်းလဲ၊ ပိုက်ပေါက်ပြင်)', autocomplete: 'off', style: 'margin-top:6px' });
       const repairBox = h('div', { style: 'display:none;margin-top:8px;padding:8px;background:#EEF5FF;border:1px solid #93B8F0;border-radius:7px' },
         h('b', {}, '🔧 Repair Service — ပြင်တဲ့သူ'),
         repairSel,
-        h('small', { style: 'display:block;margin-top:4px' }, staffList.length ? 'ကော်မရှင်တွက်ဖို့ ရွေးပါ။ Repair ဘောင်ချာမှာ လျှော့ငွေ မသုံးပါနဲ့ — လက်ခကို လျှော့ပြီးဈေးနဲ့ ထည့်ပါ။' : '⚠ ဝန်ထမ်းစာရင်း မရှိသေးပါ။ "ဒေတာ" tab မှာ အရင်ထည့်ပါ။'));
+        repairNoteIn,
+        h('small', { style: 'display:block;margin-top:4px' }, staffList.length ? ((staffList.some(x => x.commAll && x.active !== false) ? 'ကော်မရှင်က တစ်လလုံး Repair ရငွေအားလုံးပေါ်က တွက်တာမို့ ပြင်တဲ့သူ ရွေးစရာမလိုပါ။ ' : 'ကော်မရှင်တွက်ဖို့ ရွေးပါ။ ') + 'Repair ဘောင်ချာမှာ လျှော့ငွေ မသုံးပါနဲ့ — လက်ခကို လျှော့ပြီးဈေးနဲ့ ထည့်ပါ။') : '⚠ ဝန်ထမ်းစာရင်း မရှိသေးပါ။ "ဒေတာ" tab မှာ အရင်ထည့်ပါ။'));
       // Quick checkout: ordinary sales are settled now; use the separate invoice-first action only when payment will come later.
       const pay = h('select', {}, [
         h('option', { value: 'cash' }, 'ငွေသား'),
@@ -1871,7 +1874,7 @@
         const rider = isCod ? canonStaff(riderIn.value) : '';
         const hasRepair = lines.some(isRepairLine);
         if (discNow > 0 && hasRepair) return note(msg, 'Repair Service ပါတဲ့ ဘောင်ချာမှာ လျှော့ငွေ မသုံးပါ။ လျှော့ငွေကို ဖျက်ပြီး လက်ခကို လျှော့ပြီးဈေးနဲ့ ထည့်ပါ။');
-        if (hasRepair && staffList.length && !repairSel.value && !(await uiConfirm('ပြင်တဲ့သူ မရွေးရသေးပါ။ ကော်မရှင် မတွက်နိုင်ပါဘူး။ ဒီအတိုင်း သိမ်းမလား?'))) return;
+        if (hasRepair && staffList.length && !repairSel.value && !staffList.some(x => x.commAll && x.active !== false) && !(await uiConfirm('ပြင်တဲ့သူ မရွေးရသေးပါ။ ကော်မရှင် မတွက်နိုင်ပါဘူး။ ဒီအတိုင်း သိမ်းမလား?'))) return;
         if (discNow > 0 && pm === 'dropoff') return note(msg, 'ထားခဲ့ဗူး/အိုးမှာ လျှော့ငွေ မသုံးရသေးပါ။ လျှော့ငွေကို ဖျက်ပါ (၀ ထည့်ပါ)။');
         if (discNow > 0 && isLeadSale) return note(msg, leadCfg.title + ' ရောင်းချမှုမှာ လျှော့ငွေ မသုံးရသေးပါ။ လျှော့ငွေကို ဖျက်ပါ (၀ ထည့်ပါ)။');
         if (isLeadSale && pm === 'dropoff') return note(msg, leadCfg.title + ' မှာ "လာယူမည်" ကို မသုံးရပါ။ ငွေသား / KPay / Wave / AYA / ကြွေး / ဘောင်ချာအရင်ထုတ်မယ် ကို သုံးပါ။');
@@ -1934,6 +1937,7 @@
             ...cylUndoOf(ov),
             ...(discNow > 0 ? { disc: discNow } : {}),
             ...((hasRepair && repairSel.value) ? { repairBy: repairSel.value, repairById: (findStaff(repairSel.value) || {}).id } : {}),
+            ...((hasRepair && repairNoteIn.value.trim()) ? { repairNote: repairNoteIn.value.trim() } : {}),
             ...(isLeadSale ? { lead: true } : {}),
             ...(afterClose ? { postClose: true, postCloseFrom: dkey(Date.now()), realAt: Date.now() } : {})
           };
@@ -1962,7 +1966,7 @@
           const nm = !hist && asg.some(l => !l.ownFillId && ((l.alloc || []).some(x => !x.cyl) || (l.o2alloc || []).some(x => !x.cyl)));
           lines = [];
           disc = 0;
-          repairSel.value = '';
+          repairSel.value = ''; repairNoteIn.value = '';
           saleId = uuid();
           pay.value = 'cash';
           cust.value = '';
@@ -2146,7 +2150,7 @@
             const histParts = partsOf(s).filter(x => x.m !== 'pending' || pendingRemaining(s) > 0.5);
             const histPayLabel = histParts.map(x => (PAY[x.m] || x.m) + (partsOf(s).length > 1 ? ' ' + money(x.a) : '')).join(' + ');
             return h('div', { class: 'li' },
-              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + (histPayLabel ? ' · ' + histPayLabel : '') + (who ? ' (' + who + ')' : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
+              h('span', { class: s.voided ? 'void' : '' }, new Date(effT).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' · ' + s.lines.map(l => l.name + '×' + l.qty + (l.foc ? ' (FOC)' : '')).join(', ') + (histPayLabel ? ' · ' + histPayLabel : '') + (who ? ' (' + who + ')' : '') + (s.repairNote ? ' · 🔧 ' + s.repairNote : '') + (s.delivBy ? ' · ပို့သူ: ' + s.delivBy : '') + wtBadge + fromPrev + (s.voided ? ' (ပယ်ဖျက်ပြီး)' : '')),
               h('span', {},
                 h('b', { class: s.voided ? 'void' : '' }, money(stotal(s))), discOf(s) > 0 ? h('small', { style: 'display:block;color:#9A4308' }, 'လျှော့ ' + money(discOf(s))) : '', ' ',
                 (!s.voided && partsOf(s).some(x => x.m === 'pending'))
@@ -3760,7 +3764,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev25 (median price)';
+    const APP_VER = 'v24-s67-dev26 (repair note + shared commission)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -3976,8 +3980,10 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         const kpi = await q('KPI ဘောနပ် အများဆုံး (ကျပ်၊ မရှိရင် ဗလာ)', s.kpiMax); if (kpi === null) return null;
         const ot = await q('OT တစ်နာရီ (ကျပ်၊ မရှိရင် ဗလာ)', s.otRate); if (ot === null) return null;
         const comm = await q('Repair ကော်မရှင် % (မရှိရင် ဗလာ)', s.commPct); if (comm === null) return null;
+        let ca = 0;
+        if (nn(comm) > 0) { const cav = await uiPrompt('Repair ကော်မရှင်ကို ဘယ်ကနေတွက်မလဲ\n1 = တစ်လလုံး Repair ရငွေ အားလုံးပေါ်က (နှစ်ယောက်အတူပြင်)\n0 = ကိုယ်ပြင်တယ်လို့ ရွေးထားတဲ့ ဘောင်ချာပဲ', s.commAll ? '1' : '0', 'number'); if (cav === null) return null; ca = nn(cav); }
         const dv = await uiPrompt('Delivery Way ခ ရမလား (1 = ရ၊ 0 = မရ)', s.delivery ? '1' : '0', 'number'); if (dv === null) return null;
-        return { basic: nn(basic), attAllow: nn(att), kpiMax: nn(kpi), otRate: nn(ot), commPct: nn(comm), delivery: nn(dv) === 1 };
+        return { basic: nn(basic), attAllow: nn(att), kpiMax: nn(kpi), otRate: nn(ot), commPct: nn(comm), commAll: ca === 1, delivery: nn(dv) === 1 };
       };
       const rows = staffList.map(s => h('div', { class: 'li', style: 'flex-wrap:wrap' },
         h('span', { class: s.active === false ? 'void' : '' }, h('b', {}, s.name), s.role ? ' · ' + s.role : '', h('br'),
@@ -5370,7 +5376,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       let repBase = 0, repCnt = 0, repUnpaidBase = 0, repUnpaidCnt = 0;
       if (n0(st.commPct) > 0) {
         sales.filter(s => !s.voided && !isDropoffSale(s) && saleEffAt(s) >= ma && saleEffAt(s) <= mb
-          && ((s.repairById && s.repairById === st.id) || (s.repairBy && staffNorm(canonStaff(s.repairBy)) === staffNorm(st.name)))).forEach(s => {
+          && (st.commAll || (s.repairById && s.repairById === st.id) || (s.repairBy && staffNorm(canonStaff(s.repairBy)) === staffNorm(st.name)))).forEach(s => {
           const fee = s.lines.filter(l => isRepairName(l.name)).reduce((x, l) => x + amt(l), 0);
           if (!(fee > 0)) return;
           const parts = partsOf(s);
@@ -5390,7 +5396,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       const advDeduct = (inp.advDeduct === '' || inp.advDeduct == null) ? Math.min(advOut, maxDed) : Math.min(Math.max(0, n0(inp.advDeduct)), maxDed);
       const net = Math.max(0, gross - extraDed - advDeduct);
       return { basic, attPct, att, kpiScore, kpi, otHours, ot, dwRows, dwWays, dwAmt, dwRate: curRate, repBase, repCnt, repUnpaidBase, repUnpaidCnt,
-        commPct: n0(st.commPct), comm, extraAdd, extraAddNote: inp.extraAddNote || '', extraDed, extraDedNote: inp.extraDedNote || '', advOut, advDeduct, gross, net };
+        commPct: n0(st.commPct), commAll: !!st.commAll, comm, extraAdd, extraAddNote: inp.extraAddNote || '', extraDed, extraDedNote: inp.extraDedNote || '', advOut, advDeduct, gross, net };
     }
 
     // ordered lines used by both the screen card and the printed slip
@@ -5401,7 +5407,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       if (n0(st.kpiMax) > 0 || c.kpi) L.push(['KPI ဘောနပ် (' + c.kpiScore + '/100)', c.kpi]);
       if (n0(st.otRate) > 0 || c.ot) L.push(['OT (' + c.otHours + ' နာရီ × ' + money(n0(st.otRate)) + ')', c.ot]);
       if (st.delivery || c.dwAmt) L.push(['Delivery Way (' + c.dwWays + ' ခေါက် × ' + money(c.dwRate) + ')', c.dwAmt]);
-      if (c.commPct > 0) L.push(['Repair ကော်မရှင် (' + money(c.repBase) + ' × ' + c.commPct + '%)', c.comm]);
+      if (c.commPct > 0) L.push(['Repair ကော်မရှင် (' + (c.commAll ? 'တစ်လလုံး Repair ရငွေ ' : '') + money(c.repBase) + ' × ' + c.commPct + '%)', c.comm]);
       if (c.extraAdd) L.push(['ထပ်ပေါင်း' + (c.extraAddNote ? ' (' + c.extraAddNote + ')' : ''), c.extraAdd]);
       return L;
     }
