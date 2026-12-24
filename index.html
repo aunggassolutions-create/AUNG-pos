@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev26</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev27</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -916,6 +916,24 @@
       const t1 = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).getTime();
       return t1 + Math.min(Math.floor((n.getTime() - t0) / 1000), 3600000);
     };
+    // v24-s67-dev27: စာရင်းပိတ်ပြီးမှ ပိတ်ပြီးရက်ထဲ ဝင်ခဲ့တဲ့ ဝယ်ငွေ/Gas/ပစ္စည်း မှတ်တမ်းတွေကို ရှာ (ရွှေ့ဖို့)
+    function postCloseGroups(kk) {
+      const closes = cf.filter(e => e.type === 'dayclose' && !e.voided && e.date <= kk)
+        .sort((x, y) => x.date < y.date ? 1 : x.date > y.date ? -1 : y.at - x.at);
+      const dc = closes[0];
+      if (!dc) return { dc: null, groups: [] };
+      const [a, b] = dbounds(dc.date);
+      const inWin = e => !e.voided && e.at > dc.at + 5000 && e.at >= a && e.at <= b;
+      const items = [];
+      cf.forEach(e => { if (['exp', 'loan', 'xfer'].includes(e.type) && inWin(e)) items.push({ store: 'cf', rec: e, label: (e.desc || e.type) + (e.amt ? ' · ' + money(e.amt) : '') }); });
+      stk.forEach(e => { if (e.type === 'buy' && inWin(e)) items.push({ store: 'stk', rec: e, label: 'ပစ္စည်းဝယ် ' + (e.name || '') + ' × ' + e.qty }); });
+      gasEv.forEach(e => { if ((e.type === 'recv' || e.type === 'eswap') && !e.ground && inWin(e)) items.push({ store: 'gasEv', rec: e, label: 'Gas အဝင် ' + (e.agent || '') + ' × ' + e.qty }); });
+      const m = new Map();
+      items.forEach(it => { const key = it.rec.at; if (!m.has(key)) m.set(key, []); m.get(key).push(it); });
+      const groups = [...m.entries()].sort((x, y) => x[0] - y[0]).map(([at, its]) => ({ at, items: its }));
+      return { dc, groups };
+    }
+
     // v24-s67-dev24: ပိတ်ပြီးသားရက်ထဲ ငွေဝင်/ထွက် တိတ်တိတ်မဝင်စေရန် — တစ်ခါချင်း မေးတယ် (ပိတ်ပြီးရက်ကို မထိ)
     async function closedDayGuard(at, what) {
       const dk = dkey(at);
@@ -2888,7 +2906,9 @@
               (totCost > 0 && p.leadShare ? '\n(' + leadCfg.title + ' သီးသန့်စာရင်း — ဆိုင်စရိတ်ထဲ မထည့်ပါ)' : totCost > 0 ? (splitParts ? '\n(ခွဲရှင်း: ' + splitTxt + ')' : payM ? '\n(' + PAY[payM] + ' စရိတ်စာရင်းထဲ တစ်ခါတည်း နှုတ်မည်)' : '\n(အကြွေးဝယ် — စရိတ်/ငွေဝင် ထိပ်ဆုံး ပေးရန်ကျန် အကြွေးစာရင်းထဲ ထည့်မည်)') : '');
             if (!(await uiConfirm(msgConfirm))) return;
 
-            const now = Date.now();
+            const g = await closedDayGuard(Date.now(), p.name + ' × ' + q_ + ' ဝယ်ယူ' + (totCost > 0 ? ' ' + money(totCost) : ''));
+            if (!g) return;
+            const now = g.at;
             await run(['stk', 'products', 'cf'], 'readwrite', t => {
               t.objectStore('stk').add({
                 id: uuid(), at: now, pid: p.id, name: p.name, type: 'buy', qty: q_,
@@ -2901,9 +2921,9 @@
               if (!isNaN(sp) && sp >= 0) upd.sellPrice = sp;
               t.objectStore('products').put(upd);
               if (splitParts && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && !p.leadShare) {
-                splitParts.forEach(x => t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_ + ' (ခွဲရှင်း)', cat: 'factory', amt: x.a, m: x.m }));
+                splitParts.forEach(x => t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_ + ' (ခွဲရှင်း)' + g.tag, cat: 'factory', amt: x.a, m: x.m }));
               } else if (payM && totCost > 0 && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE && !p.leadShare) {
-                t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_, cat: 'factory', amt: totCost, m: payM });
+                t.objectStore('cf').add({ id: uuid(), at: now, type: 'exp', desc: 'ပစ္စည်းဝယ်: ' + p.name + ' × ' + q_ + g.tag, cat: 'factory', amt: totCost, m: payM });
               }
             });
             await reload();
@@ -3558,7 +3578,9 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         if (isNaN(av) || av <= 0) return;
         const unitCost = (!isNaN(c) && c >= 0) ? c : 0;
         const totCost = q * unitCost;
-        const now = Date.now();
+        const g = await closedDayGuard(Date.now(), a_ + ' ဆီက Gas ' + q + ' လုံး' + (totCost > 0 ? ' ' + money(totCost) : ''));
+        if (!g) return;
+        const now = g.at;
         if (!(await guardMonthLock(now, msg))) return;
         const isCredit = (ch === 'credit' && totCost > 0) || (isSplit && splitCred > 0.5);
         const willExp = totCost > 0 && ch !== 'credit' && dkey(now) >= AUTO_EXP_EFFECTIVE_DATE;
@@ -3579,13 +3601,13 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           if (willExp && isSplit) {
             splitParts.forEach(x => t.objectStore('cf').add({
               id: uuid(), at: now, type: 'exp',
-              desc: 'Gas ဝယ်ယူမှု: ' + a_ + ' × ' + q + ' လုံး (ခွဲရှင်း)',
+              desc: 'Gas ဝယ်ယူမှု: ' + a_ + ' × ' + q + ' လုံး (ခွဲရှင်း)' + g.tag,
               cat: 'factory', amt: x.a, m: x.m, linkedGasEvId: gasEvId
             }));
           } else if (willExp) {
             t.objectStore('cf').add({
               id: uuid(), at: now, type: 'exp',
-              desc: 'Gas ဝယ်ယူမှု: ' + a_ + ' × ' + q + ' လုံး',
+              desc: 'Gas ဝယ်ယူမှု: ' + a_ + ' × ' + q + ' လုံး' + g.tag,
               cat: 'factory', amt: totCost, m: ch, linkedGasEvId: gasEvId
             });
           }
@@ -3764,7 +3786,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev26 (repair note + shared commission)';
+    const APP_VER = 'v24-s67-dev27 (post-close purchases)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5722,6 +5744,39 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         return lines.join('\n');
       };
 
+      // v24-s67-dev27: ပိတ်ပြီးနောက် ပိတ်ပြီးရက်ထဲ ဝင်ခဲ့တာတွေကို နောက်ရက်ထဲ ရွှေ့ (Admin၊ မှတ်တမ်းပါ)
+      const postCloseBox = () => {
+        const pc = postCloseGroups(k);
+        if (!pc.dc || !pc.groups.length) return '';
+        const D = pc.dc.date;
+        const [y0, m0, d0] = D.split('-').map(Number);
+        const nextKey = dkey(new Date(y0, m0 - 1, d0 + 1).getTime());
+        const rows = pc.groups.map(g => {
+          const hhmm = new Date(g.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+          const out = h('div');
+          const btn = h('button', { class: 'n', onclick: async () => {
+            if (!(await requireAdmin('ပိတ်ပြီးနောက်ဝင်တာ ရွှေ့ခြင်း'))) return;
+            if (cf.some(e => e.type === 'dayclose' && !e.voided && e.date === nextKey)) return note(out, nextKey + ' လည်း စာရင်းပိတ်ပြီးသားမို့ အလိုအလျောက် မရွှေ့နိုင်ပါ။');
+            if (!(await uiConfirm(D + ' စာရင်းပိတ်ပြီးနောက် ဝင်ခဲ့တဲ့ ' + g.items.map(i => i.label).join(' + ') + '\n\n' + nextKey + ' ရက်စာရင်းထဲ ရွှေ့မလား? (' + D + ' ရဲ့ ပိတ်ပြီးစာရင်းကို မပြောင်းပါ၊ ရွှေ့တဲ့မှတ်တမ်း ကျန်ပါမယ်)'))) return;
+            const nowTs = Date.now(), base = dbounds(nextKey)[0] + 1000, tag = ' (' + D + ' အတွက်)';
+            try {
+              await run(['cf', 'stk', 'gasEv'], 'readwrite', t => {
+                g.items.forEach((it, i) => {
+                  const upd = { ...it.rec, at: base + i, movedFrom: D, movedAt: nowTs, movedReason: 'ပိတ်ပြီးနောက် ဝင်ခဲ့တာ' };
+                  if (it.store === 'cf' && upd.desc && !String(upd.desc).includes(tag)) upd.desc = upd.desc + tag;
+                  t.objectStore(it.store).put(upd);
+                });
+              });
+              await reload();
+              viewReport(k, 5);
+              note(msg, 'ရွှေ့ပြီးပါပြီ — ' + g.items.map(i => i.label).join(' + ') + ' ကို ' + nextKey + ' ထဲ ရောက်ပါပြီ။', 1);
+            } catch (e) { note(out, 'မရွှေ့နိုင်ပါ: ' + (e && e.message || e)); }
+          } }, '→ ' + nextKey + ' ထဲ ရွှေ့');
+          return h('div', { style: 'margin-top:8px' }, h('div', {}, hhmm + ' · ' + g.items.map(i => i.label).join(' + ')), btn, out);
+        });
+        return h('div', { class: 'msg e' }, '⚠ ' + D + ' စာရင်းပိတ်ပြီးနောက် ဝင်ခဲ့တဲ့ စာရင်း ' + pc.groups.length + ' ခု ရှိတယ် — ပိတ်ပြီးရက်ထဲ ဝင်နေလို့ ငွေ/Gas လက်ကျန် မကိုက်နိုင်ပါ။ ' + nextKey + ' ထဲ ရွှေ့သင့်ပါတယ်။', ...rows);
+      };
+
       let body = [];
 
       if (repTab === 1) {
@@ -6152,6 +6207,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
 
         body = [
           tgPendingBox(),
+          postCloseBox(),
           h('div', { class:'card' },
             h('b', {}, '၀။ မနက်ဖွင့် Cash Drawer — ငွေစက္ကူအလိုက် ရေတွက်ရန်'),
             h('small', {}, previousDayClose ? 'မနေ့ ('+prevDateKey+') Closing ငွေစက္ကူအရေအတွက်ကို အလိုအလျောက်ယူထားပါသည်။ ယနေ့အမှန်တကယ် အဖွင့်ငွေနဲ့ မတူပါက ပြင်ပြီး သိမ်းနိုင်သည်။ မနေ့က Closing မှတ်တမ်းကို မပြောင်းပါ။' : 'မနေ့က Closing မှတ်တမ်းမတွေ့ပါ။ ယနေ့မနက် အမှန်တကယ်ရှိသော ငွေစက္ကူအရေအတွက်ကို ထည့်ပါ။'),
