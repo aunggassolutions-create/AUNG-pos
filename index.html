@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev28</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev30</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3786,7 +3786,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev28 (lend money)';
+    const APP_VER = 'v24-s67-dev30 (purchase repay list)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4563,7 +4563,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       factory: 'စက်ရုံ / ကုန်ပစ္စည်းဝယ်စရိတ်',
       shop: 'ဆိုင်အသုံးစရိတ်',
       transport: 'သယ်ယူပို့ဆောင်စရိတ် (ကားခ/ဆီဖိုး)',
-      owner: 'အိမ်အသုံးစရိတ် / လစာ',
+      owner: 'အိမ်အသုံးစရိတ်',
       advance: 'ဝန်ထမ်းကြိုငွေ',
       salary: 'ဝန်ထမ်းလစာ',
       chawsuwai: 'Chaw Su Wai — ယခင်မှတ်တမ်း (ပြင်ဆင်ရန်)',
@@ -4671,6 +4671,23 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       return Object.values(m).filter(v => v > 0.5).reduce((a, b) => a + b, 0);
     }
 
+    // v24-s67-dev29: O2 အရင်း (အိုးကြီး 55L ကနေ ခွဲဖြည့်တာ လီတာအချိုး)၊ Regulator/Headnut စတာက ပစ္စည်းဝယ်ဈေး
+    function isO2Gas(name) {
+      const n = String(name || '');
+      return /o2|oxygen|အောက်ဆီဂျင်/i.test(n) && !/regulator|head\s*nut|valve|flow\s*meter|gun|torch|nozzle|mask|tube/i.test(n);
+    }
+    function o2UnitCost(l) {
+      const nm = String(l.name || '').trim().toLowerCase(), rt = cfg.o2Rates || {}, cap = Number(cfg.motherCap) || 55;
+      const mother = rt['over40'] || 25000;
+      if (nm.includes('47l')) return rt['47L'] || 23500;
+      if (/40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own')) return rt['40L_own'] || 19500;
+      if (nm.includes('over 40') || nm.includes('over_40l_own')) return mother * (Number(l.liters) || cap) / cap;
+      if (nm.includes('စက်ရုံ')) return rt['40L'] || 19500;
+      const m = nm.match(/^(10|15|20|40)\s*l\b/);
+      if (m) return mother * Number(m[1]) / cap;
+      return rt['40L'] || 19500;
+    }
+
     function calcPnL(periodKey, isMonthly) {
       const inPeriod = t => { if (!t) return false; const dk = dkey(t); return isMonthly ? dk.startsWith(periodKey) : dk === periodKey; };
       const supRates = {};
@@ -4714,16 +4731,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
               if (!sr.confirmed) unidGasWarn = true;
               gasCogs += l.gasViss * sr.perViss;
             }
-          } else if (/o2|oxygen|အောက်ဆီဂျင်/i.test(String(l.name || ''))) {
-            const nm = String(l.name || '').trim().toLowerCase();
-            const isLegacy40Own = /40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own');
-            const isOver40Own = nm.includes('over 40') || nm.includes('over_40l_own');
-            if (nm.includes('47l')) o2Cogs += l.qty * ((cfg.o2Rates && cfg.o2Rates['47L']) || 23500);
-            else if (isLegacy40Own) o2Cogs += l.qty * ((cfg.o2Rates && cfg.o2Rates['40L_own']) || 19500);
-            else if (isOver40Own) {
-              const cap = Number(cfg.motherCap) || 55;
-              o2Cogs += l.qty * (((cfg.o2Rates && cfg.o2Rates['over40']) || 25000) * (Number(l.liters) || cap) / cap);
-            } else o2Cogs += l.qty * ((cfg.o2Rates && cfg.o2Rates['40L']) || 19500);
+          } else if (isO2Gas(l.name)) {
+            o2Cogs += l.qty * o2UnitCost(l);
           } else {
             const prod = products.find(p => p.id === l.pid);
             const unitCost = (l.buyPriceAtSale !== undefined) ? Number(l.buyPriceAtSale) : (prod && Number(prod.buyPrice) || 0);
@@ -4755,14 +4764,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
               if (!sr.confirmed) unidGasWarn = true;
               gasCogs += Number(l.gasViss) * ratio * sr.perViss;
             }
-          } else if (/o2|oxygen|အောက်ဆီဂျင်/i.test(String(l.name || ''))) {
-            const nm = String(l.name || '').trim().toLowerCase();
-            if (nm.includes('47l')) o2Cogs += qty * ((cfg.o2Rates && cfg.o2Rates['47L']) || 23500);
-            else if (/40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own')) o2Cogs += qty * ((cfg.o2Rates && cfg.o2Rates['40L_own']) || 19500);
-            else if (nm.includes('over 40') || nm.includes('over_40l_own')) {
-              const cap = Number(cfg.motherCap) || 55;
-              o2Cogs += qty * (((cfg.o2Rates && cfg.o2Rates['over40']) || 25000) * (Number(l.liters) || cap) / cap);
-            } else o2Cogs += qty * ((cfg.o2Rates && cfg.o2Rates['40L']) || 19500);
+          } else if (isO2Gas(l.name)) {
+            o2Cogs += qty * o2UnitCost(l);
           } else {
             const prod = products.find(p => p.id === l.pid);
             const unitCost = l.buyPriceAtSale !== undefined ? Number(l.buyPriceAtSale) : (prod && Number(prod.buyPrice) || 0);
@@ -4779,9 +4782,11 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       // physically received viss. Do not book a second shortage expense.
       const weightVarExp = 0;
 
-      let opExp = 0;
+      let opExp = 0, homeExp = 0, saveExp = 0;
       exps().forEach(e => {
         if (!inPeriod(e.at)) return;
+        if (e.cat === 'savings') { saveExp += e.amt; return; }
+        if (e.cat === 'owner') { homeExp += e.amt; return; }
         if (e.cat === 'savings' || e.cat === 'factory' || e.cat === 'chawsuwai' || e.isO2Factory || e.isO2Own || e.isRentPayment || /ဆိုင်လခ|rent/i.test(e.desc)) return;
         opExp += e.amt;
       });
@@ -4802,7 +4807,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       const totalCogs = gasCogs + o2Cogs + prodCogs;
       const grossProfit = netRev - totalCogs;
       const netProfit = grossProfit - opExp - weightVarExp - rentAlloc;
-      return { netRev, gasCogs, o2Cogs, prodCogs, totalCogs, grossProfit, opExp, weightVarExp, rentAlloc, rentWarn, unidGasWarn, supRates, netProfit };
+      return { netRev, gasCogs, o2Cogs, prodCogs, totalCogs, grossProfit, opExp, weightVarExp, rentAlloc, rentWarn, unidGasWarn, supRates, netProfit, homeExp, saveExp, remain: netProfit - homeExp - saveExp };
     }
 
     function calcMonthSummary(ym) {
@@ -4893,12 +4898,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             else { const sr = sup[al.agent || fb] || sup['TT Gas']; if (!sr.confirmed) est = true; c += v * sr.perViss; }
           });
           est = true;
-        } else if (/o2|oxygen|အောက်ဆီဂျင်/i.test(String(l.name || ''))) {
-          const nm = String(l.name || '').trim().toLowerCase(), rt = cfg.o2Rates || {};
-          if (nm.includes('47l')) c = qty * (rt['47L'] || 23500);
-          else if (/40l\s*o2\s*\(\s*အပိုင်အိုး/.test(nm) || nm.includes('40l_own')) c = qty * (rt['40L_own'] || 19500);
-          else if (nm.includes('over 40') || nm.includes('over_40l_own')) { const cap = Number(cfg.motherCap) || 55; c = qty * ((rt['over40'] || 25000) * (Number(l.liters) || cap) / cap); }
-          else c = qty * (rt['40L'] || 19500);
+        } else if (isO2Gas(l.name)) {
+          c = qty * o2UnitCost(l);
           est = true;
         } else {
           const prod = products.find(p => p.id === l.pid);
@@ -5106,7 +5107,10 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
 
         const t0 = dbounds(dkey(Date.now()))[0], td = exps().filter(e => e.at >= t0), bc = {};
         td.forEach(e => { bc[e.cat] = (bc[e.cat] || 0) + e.amt; });
-        const all_ = cf.filter(e => e.type === 'exp' && !isLegacyInventoryPurchase(e)).sort((a, b) => b.at - a.at).slice(0, 25);
+        // v24-s67-dev30: ကုန်ဝယ် အကြွေးဆပ်ကို စာရင်းမှာပြ (စရိတ်/အမြတ်ထဲ ထပ်မပေါင်း)
+        const isStkRepay = e => isLegacyInventoryPurchase(e) && /^အကြွေးပြန်ဆပ်/.test(e.desc || '');
+        const repayToday = cf.filter(e => isStkRepay(e) && e.at >= t0).reduce((a, e) => a + e.amt, 0);
+        const all_ = cf.filter(e => e.type === 'exp' && (!isLegacyInventoryPurchase(e) || isStkRepay(e))).sort((a, b) => b.at - a.at).slice(0, 25);
         // staff advances this month, per person
         const ymAdv = (dv || dkey(Date.now())).slice(0, 7);
         const advBy = new Map();
@@ -5151,12 +5155,13 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           ),
           msg,
           h('h2', {}, 'ယနေ့ စရိတ်: ' + money(td.reduce((a, e) => a + e.amt, 0))),
+          repayToday ? h('div', { class: 'card' }, h('div', { class: 'li' }, h('span', {}, 'ကုန်ဝယ် အကြွေးဆပ် (စရိတ်ထဲ မပါ)'), h('b', {}, money(repayToday)))) : '',
           h('div', { class: 'card' }, Object.keys(ECAT).filter(k => bc[k]).length ? Object.keys(ECAT).filter(k => bc[k]).map(k => h('div', { class: 'li' }, h('span', {}, ECAT[k]), h('b', {}, money(bc[k])))) : h('small', {}, 'ယနေ့ စရိတ် မရှိသေးပါ။')),
           advCard, unlinkedCard,
           h('h2', {}, 'စရိတ်မှတ်တမ်း (နောက်ဆုံး ၂၅)'),
           h('div', { class: 'card' }, all_.length ? all_.map(e => h('div', { class: 'li' },
-            h('span', { class: e.voided ? 'void' : '' }, dkey(e.at) + ' ' + tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (ECAT[e.cat] || e.cat) + (e.staff ? ' · ' + e.staff : '') + ' · ' + PAY[e.m] + (e.voided ? ' · ပယ်ဖျက်ပြီး' : ''))),
-            h('span', {}, h('b', { class: e.voided ? 'void' : '' }, money(e.amt)), ' ', e.voided ? '' : h('button', {
+            h('span', { class: e.voided ? 'void' : '' }, dkey(e.at) + ' ' + tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (isStkRepay(e) ? 'ကုန်ဝယ် အကြွေးဆပ်' : (ECAT[e.cat] || e.cat)) + (e.staff ? ' · ' + e.staff : '') + ' · ' + PAY[e.m] + (e.voided ? ' · ပယ်ဖျက်ပြီး' : ''))),
+            h('span', {}, h('b', { class: e.voided ? 'void' : '' }, money(e.amt)), ' ', e.voided || isStkRepay(e) ? '' : h('button', {
               class: 'g',
               onclick: async () => {
                 if (!(await requireAdmin('စရိတ် ပယ်ဖျက်ခြင်း'))) return;
@@ -5802,12 +5807,13 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         const cashIn = sm(pin) + sm(col) + sm(compInByM) + sm(facRefByM) + sm(loanInByM) + sm(depInByM) + sm(rentInByM) + sm(lendInByM);
         const cashOut = sm(om) + sm(invOutByM) + sm(loanOutByM) + sm(gasRefByM) + sm(depOutByM) + sm(lendOutByM);
         const sum = {};
-        sd.forEach(s => s.lines.forEach(l => { sum[l.name] = (sum[l.name] || 0) + amt(l); }));
+        const addQty = (l, q) => { const key = l.name + '|' + (l.unit || ''); sum[key] = (sum[key] || 0) + (Number(q) || 0); };
+        sd.forEach(s => s.lines.forEach(l => { addQty(l, l.qty); }));
         sales.filter(s => !s.voided).forEach(s => (s.dropoffReturns || []).forEach(r => {
           if (r.at < a || r.at > b) return;
-          (r.lines || []).forEach(x => { const o = s.lines && s.lines[x.lineIndex]; if (o) sum[o.name] = (sum[o.name] || 0) + (Number(x.amount) || 0); });
+          (r.lines || []).forEach(x => { const o = s.lines && s.lines[x.lineIndex]; if (o) addQty(o, x.qty); });
         }));
-        const top = Object.entries(sum).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 3);
+        const top = Object.entries(sum).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]);
         const dc = cf.filter(e => e.type === 'dayclose' && e.date === k).sort((x, y) => y.at - x.at)[0];
         const diff = dc ? Math.round((Number(dc.cashPhys) || 0) - (Number(dc.cashBook) || 0)) : null;
         const lines = [
@@ -5817,7 +5823,10 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           '📦 အရင်း: ' + money(pl.totalCogs),
           '✅ အမြတ်: ' + money(pl.grossProfit),
           '🧾 အသုံးစရိတ်: ' + money(pl.opExp + pl.weightVarExp + pl.rentAlloc),
-          '🟰 အသားတင်: ' + money(pl.netProfit),
+          '🟰 လုပ်ငန်း အသားတင်: ' + money(pl.netProfit),
+          '🏠 အိမ်အသုံးစရိတ်: ' + money(pl.homeExp),
+          '🏦 စုငွေ: ' + money(pl.saveExp),
+          '💰 ကျန်ငွေ: ' + money(pl.remain),
           '',
           '💵 ငွေဝင်: ' + money(cashIn),
           '💸 ငွေထွက်: ' + money(cashOut),
@@ -5826,8 +5835,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           '📒 ကြွေးကျန် (ယခု): ' + money(debtTotal()),
           '🤝 ပြန်ရစရာ ခဏယူငွေ (ယခု): ' + money(cf.reduce((t, e) => t + (e.voided ? 0 : e.type === 'lend' ? e.amt : e.type === 'lendback' ? -e.amt : 0), 0)),
           '',
-          '🏆 ရောင်းအကောင်းဆုံး ၃ မျိုး',
-          ...(top.length ? top.map(([n, v], i) => (i + 1) + '။ ' + n + ' – ' + money(v)) : ['မရှိပါ'])
+          '📦 ဒီနေ့ရောင်းရတဲ့ ပစ္စည်း',
+          ...(top.length ? top.map(([key, v]) => { const [n, u] = key.split('|'); return '• ' + n + ' – ' + (Math.round(v * 100) / 100) + ' ' + u; }) : ['မရှိပါ'])
         ];
         if (pl.unidGasWarn) lines.push('', '⚠ Gas အရင်းက ခန့်မှန်းတန်ဖိုး ပါပါတယ်');
         return lines.join('\n');
@@ -6394,7 +6403,10 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             row('− ကုန်ကျတန်ဖိုး (Gas + O2 + ပစ္စည်း)', money(ms.pnl.totalCogs)),
             row('− လည်ပတ်စရိတ်', money(ms.pnl.opExp)),
             row('− ဆိုင်လခ (ခွဲဝေ)', money(ms.pnl.rentAlloc)),
-            h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= အမြတ် / (အရှုံး)'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.netProfit)))
+            h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= လုပ်ငန်း အသားတင်'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.netProfit))),
+            row('− အိမ်အသုံးစရိတ်', money(ms.pnl.homeExp)),
+            row('− စုငွေ', money(ms.pnl.saveExp)),
+            h('div', { class: 'li' }, h('b', {}, '= ကျန်ငွေ'), h('b', { style: 'font-size:18px;color:' + (ms.pnl.remain < 0 ? 'var(--red)' : 'var(--ok)') }, money(ms.pnl.remain)))
           )
         ];
       } else if (repTab === 11) {
@@ -6715,7 +6727,10 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
           row('− Operating Expenses', money(p.opExp)),
           row('− Supplier Weight Variance Expense', money(p.weightVarExp)),
           row('− Allocated Shop Rent (750k/mo)', money(p.rentAlloc)),
-          h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= Net Profit / (Loss)'), h('b', { style: 'font-size:18px;color:' + (p.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(p.netProfit))),
+          h('div', { class: 'li', style: 'border-top:2px solid var(--navy)' }, h('b', {}, '= လုပ်ငန်း အသားတင်'), h('b', { style: 'font-size:18px;color:' + (p.netProfit < 0 ? 'var(--red)' : 'var(--ok)') }, money(p.netProfit))),
+          row('− အိမ်အသုံးစရိတ်', money(p.homeExp)),
+          row('− စုငွေ', money(p.saveExp)),
+          h('div', { class: 'li' }, h('b', {}, '= ကျန်ငွေ'), h('b', { style: 'font-size:18px;color:' + (p.remain < 0 ? 'var(--red)' : 'var(--ok)') }, money(p.remain))),
           h('div', { style: 'margin-top:6px' }, h('small', {}, 'Applied Gas Rates: ' + Object.entries(p.supRates).map(([ag, sr]) => ag + ' ' + Math.round(sr.perViss) + '/viss' + (sr.date ? ' (' + sr.date + ')' : ' [Est]')).join(' · ')))
         );
         body = [pnlBox('နေ့စဉ် အရှုံး/အမြတ် (Daily P&L — ' + k + ')', dPnl), pnlBox('လစဉ် အရှုံး/အမြတ် (Monthly P&L — ' + k.slice(0, 7) + ')', mPnl)];
