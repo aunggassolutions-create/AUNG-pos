@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev30</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev31</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -3786,7 +3786,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev30 (purchase repay list)';
+    const APP_VER = 'v24-s67-dev31 (money-out total)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -5108,9 +5108,8 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         const t0 = dbounds(dkey(Date.now()))[0], td = exps().filter(e => e.at >= t0), bc = {};
         td.forEach(e => { bc[e.cat] = (bc[e.cat] || 0) + e.amt; });
         // v24-s67-dev30: ကုန်ဝယ် အကြွေးဆပ်ကို စာရင်းမှာပြ (စရိတ်/အမြတ်ထဲ ထပ်မပေါင်း)
-        const isStkRepay = e => isLegacyInventoryPurchase(e) && /^အကြွေးပြန်ဆပ်/.test(e.desc || '');
-        const repayToday = cf.filter(e => isStkRepay(e) && e.at >= t0).reduce((a, e) => a + e.amt, 0);
-        const all_ = cf.filter(e => e.type === 'exp' && (!isLegacyInventoryPurchase(e) || isStkRepay(e))).sort((a, b) => b.at - a.at).slice(0, 25);
+        const buyToday = invBuys().filter(e => e.at >= t0).reduce((a, e) => a + (Number(e.amt) || 0), 0);
+        const all_ = cf.filter(e => e.type === 'exp').sort((a, b) => b.at - a.at).slice(0, 25);
         // staff advances this month, per person
         const ymAdv = (dv || dkey(Date.now())).slice(0, 7);
         const advBy = new Map();
@@ -5154,14 +5153,17 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
             bt
           ),
           msg,
-          h('h2', {}, 'ယနေ့ စရိတ်: ' + money(td.reduce((a, e) => a + e.amt, 0))),
-          repayToday ? h('div', { class: 'card' }, h('div', { class: 'li' }, h('span', {}, 'ကုန်ဝယ် အကြွေးဆပ် (စရိတ်ထဲ မပါ)'), h('b', {}, money(repayToday)))) : '',
-          h('div', { class: 'card' }, Object.keys(ECAT).filter(k => bc[k]).length ? Object.keys(ECAT).filter(k => bc[k]).map(k => h('div', { class: 'li' }, h('span', {}, ECAT[k]), h('b', {}, money(bc[k])))) : h('small', {}, 'ယနေ့ စရိတ် မရှိသေးပါ။')),
+          h('h2', {}, 'ယနေ့ ငွေထွက် (စရိတ် + ကုန်ဝယ်): ' + money(td.reduce((a, e) => a + e.amt, 0) + buyToday)),
+          h('div', { class: 'card' },
+            buyToday ? h('div', { class: 'li' }, h('span', {}, 'ကုန်ဝယ် ငွေထွက် (အမြတ်ထဲ မနှုတ်)'), h('b', {}, money(buyToday))) : '',
+            Object.keys(ECAT).filter(k => bc[k]).map(k => h('div', { class: 'li' }, h('span', {}, ECAT[k]), h('b', {}, money(bc[k])))),
+            !buyToday && !td.length ? h('small', {}, 'ယနေ့ ငွေထွက် မရှိသေးပါ။') : ''
+          ),
           advCard, unlinkedCard,
           h('h2', {}, 'စရိတ်မှတ်တမ်း (နောက်ဆုံး ၂၅)'),
           h('div', { class: 'card' }, all_.length ? all_.map(e => h('div', { class: 'li' },
-            h('span', { class: e.voided ? 'void' : '' }, dkey(e.at) + ' ' + tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (isStkRepay(e) ? 'ကုန်ဝယ် အကြွေးဆပ်' : (ECAT[e.cat] || e.cat)) + (e.staff ? ' · ' + e.staff : '') + ' · ' + PAY[e.m] + (e.voided ? ' · ပယ်ဖျက်ပြီး' : ''))),
-            h('span', {}, h('b', { class: e.voided ? 'void' : '' }, money(e.amt)), ' ', e.voided || isStkRepay(e) ? '' : h('button', {
+            h('span', { class: e.voided ? 'void' : '' }, dkey(e.at) + ' ' + tm(e.at) + ' · ' + e.desc, h('br'), h('small', {}, (isLegacyInventoryPurchase(e) ? 'ကုန်ဝယ်' : (ECAT[e.cat] || e.cat)) + (e.staff ? ' · ' + e.staff : '') + ' · ' + PAY[e.m] + (e.voided ? ' · ပယ်ဖျက်ပြီး' : ''))),
+            h('span', {}, h('b', { class: e.voided ? 'void' : '' }, money(e.amt)), ' ', e.voided || isLegacyInventoryPurchase(e) ? '' : h('button', {
               class: 'g',
               onclick: async () => {
                 if (!(await requireAdmin('စရိတ် ပယ်ဖျက်ခြင်း'))) return;
