@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev32</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev33</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -1352,7 +1352,29 @@
       setTimeout(() => window.print(), 80);
     }
 
-    function printSale(s) {
+    // dev33: ဘောင်ချာနံပါတ် AGS 001.. — ပထမဆုံး print မှာ သတ်မှတ်၊ ပြန်ထုတ်ရင် မပြောင်း
+    async function billNo(s) {
+      let no = s.billNo || 0, found = false;
+      await run(['sales'], 'readwrite', t => {
+        const os = t.objectStore('sales'), rq = os.getAll();
+        rq.onsuccess = () => {
+          const rec = rq.result.find(x => x.id === s.id);
+          if (!rec) return;
+          found = true;
+          no = rec.billNo || rq.result.reduce((m, x) => Math.max(m, x.billNo || 0), 0) + 1;
+          if (!rec.billNo) os.put({ ...rec, billNo: no });
+        };
+      });
+      if (!found) return 1; // စမ်းထုတ် (သိမ်းမထား)
+      sales.concat(leadSales).forEach(x => { if (x.id === s.id) x.billNo = no; });
+      s.billNo = no;
+      return no;
+    }
+
+    async function printSale(s) {
+      let no = '';
+      try { no = 'AGS ' + String(await billNo(s)).padStart(3, '0'); }
+      catch (e) { no = String(s.id).slice(-6).toUpperCase(); }
       const R = $('#rcpt'), d = new Date(s.postClose && s.realAt ? s.realAt : saleEffAt(s));
       R.style.fontSize = [16, 20, 26, 32][(rc.size || 3) - 1] + 'px';
       const line = (a, b, c) => h('div', { class: 'r' + (c ? ' ' + c : '') }, h('span', {}, a), h('span', {}, b));
@@ -1397,19 +1419,19 @@
 
       R.replaceChildren(
         logo,
-        rc.head ? h('div', { class: 'c hd' }, rc.head) : '',
-        h('div', { class: 'c', style: 'font-weight:700;margin-top:4px' }, 'ဘောက်ချာ'),
+        rc.head ? h('div', { class: 'c hd' }, rc.head.replace(/,\s*(?=09)/g, '\n').replace(/\b09 (?=\d)/g, '09-')) : '',
         h('div', { class: 'dd' }),
         line('ရက်စွဲ', d.toLocaleDateString('en-GB') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })),
-        line('ဘောင်ချာ', '#' + s.id.slice(-6).toUpperCase()),
-        s.cust ? line('အတွက်', s.cust) : '',
+        line('ဘောင်ချာ', '#' + no),
+        s.cust ? line('Customer Name :', s.cust) : '',
         phone ? line('ဖုန်း', phone) : '',
         s.delivBy ? line('Delivery', s.delivBy) : '',
         s.tag ? line('အမှတ်အသား', s.tag) : '',
         h('div', { class: 'dd' }),
+        h('div', { class: 'nm' }, 'ပစ္စည်း'),
         row3('အရေအတွက်', 'ဈေးနှုန်း', 'ပမာဏ', 'th'),
-        ...s.lines.map(l => h('div', { class: 'it' },
-          h('div', { class: 'nm' }, l.name),
+        ...s.lines.map((l, i) => h('div', { class: 'it' },
+          h('div', { class: 'nm' }, (i + 1) + '. ' + l.name),
           row3(l.qty + ' ' + l.unit, l.foc ? '-' : Math.round(l.price).toLocaleString('en-US'), l.foc ? 'FOC' : Math.round(amt(l)).toLocaleString('en-US'))
         )),
         s.repairNote ? h('div', { class: 'c', style: 'font-size:0.9em;margin-top:4px' }, '🔧 ' + s.repairNote) : '',
@@ -3805,7 +3827,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev32 (money-out total)';
+    const APP_VER = 'v24-s67-dev33 (money-out total)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4137,7 +4159,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       if (!tgToken || !tgChat) return { left: true, bad: ['Telegram မသတ်မှတ်ရသေးပါ'] };
       const bad = [];
       let netFail = false;
-      // dev32: မပို့ခင် "ကျန်" ကို အရင်သိမ်း (ပို့နေတုန်း app ပိတ်မိလည်း မပျောက်)
+      // dev33: မပို့ခင် "ကျန်" ကို အရင်သိမ်း (ပို့နေတုန်း app ပိတ်မိလည်း မပျောက်)
       const save = async v => { tgPending = v; try { await put('meta', { k: 'tgPending', v: v || '' }); } catch (e) {} };
       await save(p);
       if (p.rep) {
