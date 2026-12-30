@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev31</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev32</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -234,6 +234,12 @@
       #rcpt .nm { font-weight: 700; }
       #rcpt .tt { font-size: 1.4em; font-weight: 700; }
       #rcpt .ft { margin-top: 4px; }
+      #rcpt .hd { white-space: pre-line; }
+      #rcpt .lg { display: block; margin: 0 auto 4px; height: auto; filter: grayscale(1) contrast(2); }
+      #rcpt .r3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; font-weight: 700; }
+      #rcpt .r3 span:nth-child(2) { text-align: center; }
+      #rcpt .r3 span:last-child { text-align: right; }
+      #rcpt .th { font-size: 0.85em; border-bottom: 2px solid #000; }
     }
   </style>
 </head>
@@ -1382,24 +1388,34 @@
         ];
       }
 
+      const phone = s.cust ? ((customers().find(c => c.key === ck(s.cust)) || {}).phone || '') : '';
+      const row3 = (x, y, z, cls) => h('div', { class: 'r3' + (cls ? ' ' + cls : '') }, h('span', {}, x), h('span', {}, y), h('span', {}, z));
+      const logo = h('img', { class: 'lg', alt: 'AUNG Gas Solutions', style: 'width:' + (rc.logo || 60) + '%' });
+      // လိုဂို မဖွင့်နိုင်ရင် စာသားနဲ့ အစားထိုး
+      logo.addEventListener('error', () => logo.replaceWith(h('div', { class: 'c big' }, 'AUNG Gas Solutions')));
+      logo.src = 'logo.png';
+
       R.replaceChildren(
-        h('div', { class: 'c big' }, 'AUNG Gas Solutions'),
-        rc.head ? h('div', { class: 'c' }, rc.head) : '',
+        logo,
+        rc.head ? h('div', { class: 'c hd' }, rc.head) : '',
+        h('div', { class: 'c', style: 'font-weight:700;margin-top:4px' }, 'ဘောက်ချာ'),
         h('div', { class: 'dd' }),
         line('ရက်စွဲ', d.toLocaleDateString('en-GB') + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })),
         line('ဘောင်ချာ', '#' + s.id.slice(-6).toUpperCase()),
-        s.cust ? line('Customer Name', s.cust) : '',
+        s.cust ? line('အတွက်', s.cust) : '',
+        phone ? line('ဖုန်း', phone) : '',
         s.delivBy ? line('Delivery', s.delivBy) : '',
         s.tag ? line('အမှတ်အသား', s.tag) : '',
         h('div', { class: 'dd' }),
+        row3('အရေအတွက်', 'ဈေးနှုန်း', 'ပမာဏ', 'th'),
         ...s.lines.map(l => h('div', { class: 'it' },
           h('div', { class: 'nm' }, l.name),
-          line(l.qty + ' ' + l.unit + (l.foc ? '' : ' × ' + Math.round(l.price).toLocaleString('en-US')), l.foc ? 'FOC' : Math.round(amt(l)).toLocaleString('en-US'), 'b')
+          row3(l.qty + ' ' + l.unit, l.foc ? '-' : Math.round(l.price).toLocaleString('en-US'), l.foc ? 'FOC' : Math.round(amt(l)).toLocaleString('en-US'))
         )),
         s.repairNote ? h('div', { class: 'c', style: 'font-size:0.9em;margin-top:4px' }, '🔧 ' + s.repairNote) : '',
         h('div', { class: 'ss' }),
         ...(discOf(s) > 0
-          ? [line('ပေါင်းချုပ်', money(grossOf(s))), line('လျှော့ငွေ', '− ' + money(discOf(s))), line('ပေးရမည်', money(stotal(s)), 'tt')]
+          ? [line('စုစုပေါင်းခွဲ', money(grossOf(s))), line('လျှော့ဈေး', '− ' + money(discOf(s))), line('ပေးရမည်', money(stotal(s)), 'tt')]
           : [line('စုစုပေါင်း', money(stotal(s)), 'tt')]),
         h('div', { class: 'dd' }),
         // Customer-facing receipt: show only amounts actually received through a payment channel.
@@ -1409,7 +1425,10 @@
         h('div', { class: 'dd' }),
         h('div', { class: 'c ft' }, rc.foot || 'ကျေးဇူးတင်ပါတယ်')
       );
-      setTimeout(() => window.print(), 80);
+      // လိုဂိုပုံ ဖွင့်ပြီးမှ print (အများဆုံး ၂ စက္ကန့် စောင့်)
+      let done = false;
+      const go = () => { if (done) return; done = true; setTimeout(() => window.print(), 80); };
+      if (logo.complete) go(); else { logo.addEventListener('load', go); logo.addEventListener('error', go); setTimeout(go, 2000); }
     }
 
     function printO2RentalReceipt(r, retInfo = null) {
@@ -3786,7 +3805,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev31 (money-out total)';
+    const APP_VER = 'v24-s67-dev32 (money-out total)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4118,17 +4137,19 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       if (!tgToken || !tgChat) return { left: true, bad: ['Telegram မသတ်မှတ်ရသေးပါ'] };
       const bad = [];
       let netFail = false;
+      // dev32: မပို့ခင် "ကျန်" ကို အရင်သိမ်း (ပို့နေတုန်း app ပိတ်မိလည်း မပျောက်)
+      const save = async v => { tgPending = v; try { await put('meta', { k: 'tgPending', v: v || '' }); } catch (e) {} };
+      await save(p);
       if (p.rep) {
         const r = await tgFetch('sendMessage', new URLSearchParams({ chat_id: tgChat, text: p.text }), 30000);
-        if (r.ok) p.rep = false; else { bad.push('Daily Report: ' + r.err); netFail = !!r.net; }
+        if (r.ok) { p.rep = false; await save(p); } else { bad.push('Daily Report: ' + r.err); netFail = !!r.net; }
       }
       if (p.bak && !netFail) {
         const r = await tgSendBackup('AUNG POS Backup · ' + p.date);
         if (r.ok) p.bak = false; else bad.push('Backup: ' + r.err);
       }
       const left = !!(p.rep || p.bak);
-      tgPending = left ? p : null;
-      try { await put('meta', { k: 'tgPending', v: left ? p : '' }); } catch (e) {}
+      await save(left ? p : null);
       return { left, bad };
     }
 
@@ -4201,6 +4222,17 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         note(tmsg, 'Telegram ဆက်တင် ဖျက်ပြီးပါပြီ။', 1);
       } }, 'ဖျက်မည်');
 
+      const bakBtn = h('button', { class: 'n', onclick: async () => {
+        if (!(await requireAdmin('Backup ပို့ခြင်း'))) return;
+        if (!tgToken || !tgChat) return note(tmsg, 'Telegram မသတ်မှတ်ရသေးပါ');
+        bakBtn.disabled = true;
+        note(tmsg, 'Backup ပို့နေပါတယ်...', 1);
+        const r = await tgSendBackup('AUNG POS Backup (လက်ဖြင့်ပို့) · ' + new Date().toLocaleString('en-GB'));
+        bakBtn.disabled = false;
+        if (r.ok) note(tmsg, '✅ Backup ပို့ပြီးပါပြီ။ Telegram ထဲမှာ ဖိုင်ကို စစ်ပါ။', 1);
+        else note(tmsg, 'Backup မပို့နိုင်ပါ: ' + r.err);
+      } }, '📦 Backup အခုပို့');
+
       return h('div', { class: 'card' },
         h('b', {}, 'Telegram (Daily Report ပို့ရန် · Admin)'), h('br'),
         h('small', {}, 'ပိုင်ရှင်ကိုယ်ပိုင် private chat ကိုပဲ ပို့ပါ။ Token က ဒီဖုန်းထဲမှာပဲ သိမ်းတယ်၊ backup / sync ထဲ မပါပါ။'), h('br'),
@@ -4209,6 +4241,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         h('label', {}, 'Chat ID'), chatIn,
         h('div', { class: 'row', style: 'margin-top:8px' }, findBtn, saveBtn),
         h('div', { class: 'row', style: 'margin-top:8px' }, testBtn, delBtn),
+        h('div', { class: 'row', style: 'margin-top:8px' }, bakBtn),
         tmsg
       );
     }
@@ -4465,13 +4498,15 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       };
       const cb = (t, f) => h('button', { style: 'margin:4px 6px 4px 0', onclick: () => { try { f(); } catch (e) { note(msg, 'CSV မထုတ်နိုင်ပါ: ' + (e && e.message || e)); } } }, t);
 
-      const rh = h('textarea', { rows: '2' }), rf = h('textarea', { rows: '3' }), rz = h('select', {}, ['သေး', 'ပုံမှန်', 'ကြီး', 'အကြီးဆုံး'].map((t, i) => h('option', { value: String(i + 1) }, t)));
+      const rh = h('textarea', { rows: '6' }), rf = h('textarea', { rows: '3' }), rz = h('select', {}, ['သေး', 'ပုံမှန်', 'ကြီး', 'အကြီးဆုံး'].map((t, i) => h('option', { value: String(i + 1) }, t)));
       rh.value = rc.head || ''; rf.value = rc.foot || 'ကျေးဇူးတင်ပါတယ်'; rz.value = String(rc.size || 3);
-      const rsb = h('button', { onclick: async () => { try { await put('meta', { k: 'rcpt', v: { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value) } }); await reload(); note(msg, 'ဘောင်ချာ ဆက်တင် သိမ်းပြီးပါပြီ။', 1); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); } } }, 'သိမ်းမည်');
+      const rl = h('select', {}, [40, 50, 60, 70, 80, 90].map(v => h('option', { value: String(v) }, v + '%')));
+      rl.value = String(rc.logo || 60);
+      const rsb = h('button', { onclick: async () => { try { await put('meta', { k: 'rcpt', v: { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value), logo: parseInt(rl.value) } }); await reload(); note(msg, 'ဘောင်ချာ ဆက်တင် သိမ်းပြီးပါပြီ။', 1); } catch (e) { note(msg, 'မသိမ်းနိုင်ပါ: ' + (e && e.message || e)); } } }, 'သိမ်းမည်');
       const rtb = h('button', {
         class: 'n',
         onclick: () => {
-          const v = { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value) };
+          const v = { head: rh.value.trim(), foot: rf.value.trim(), size: parseInt(rz.value), logo: parseInt(rl.value) };
           const o = rc; rc = v;
           printSale({
             id: 'zzTEST001', at: Date.now(), cust: 'ကောင်းကွေ့တယို ဆိုင်', delivBy: 'ကိုမျိုး',
@@ -4551,7 +4586,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
         staffManageCard(),
         h('div', { class: 'card' }, h('b', {}, 'Month Hard Lock (လချုပ် စာရင်းပိတ်ခြင်း · Admin)'), lockIn, lockBtn, h('div', { style: 'margin-top:6px' }, h('small', {}, 'ပိတ်ထားသော လများ: ' + (lockedMonths.length ? lockedMonths.join(', ') : 'မရှိသေးပါ')))),
         tgSettingsCard(),
-        h('div', { class: 'card' }, h('b', {}, 'ဘောင်ချာ ဆက်တင်'), h('label', {}, 'ခေါင်းစာ (ဖုန်း/လိပ်စာ)'), rh, h('label', {}, 'အောက်စာ'), rf, h('label', {}, 'စာလုံးအရွယ်'), rz, h('div', { class: 'row', style: 'margin-top:8px' }, rsb, rtb)),
+        h('div', { class: 'card' }, h('b', {}, 'ဘောင်ချာ ဆက်တင်'), h('label', {}, 'ခေါင်းစာ (ဖုန်း/လိပ်စာ)'), rh, h('label', {}, 'အောက်စာ'), rf, h('label', {}, 'စာလုံးအရွယ်'), rz, h('label', {}, 'လိုဂို အရွယ်'), rl, h('div', { class: 'row', style: 'margin-top:8px' }, rsb, rtb)),
         h('div', { class: 'card' }, h('b', {}, 'CSV ထုတ်ရန် (Google Sheets/Excel အတွက်)'), h('br'), cb('ရောင်းချမှု', csvSales), cb('ပစ္စည်း/လက်ကျန်', csvProducts), cb('ကြွေးစာရင်း', csvDebts), cb('စရိတ်', csvExp))
       );
     }
