@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <title>AUNG Gas Solutions POS v24-s67-dev33</title>
+  <title>AUNG Gas Solutions POS v24-s67-dev34</title>
   <style>
     :root {
       --navy: #0B1F3A;
@@ -236,9 +236,11 @@
       #rcpt .ft { margin-top: 4px; }
       #rcpt .hd { white-space: pre-line; }
       #rcpt .lg { display: block; margin: 0 auto 4px; height: auto; filter: grayscale(1) contrast(2); }
-      #rcpt .r3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; font-weight: 700; }
-      #rcpt .r3 span:nth-child(2) { text-align: center; }
-      #rcpt .r3 span:last-child { text-align: right; }
+      #rcpt .r4 { display: grid; grid-template-columns: minmax(0,1fr) 3.9em 3.9em 3.6em; gap: 3px; font-weight: 700; font-size: 0.82em; margin: 2px 0; align-items: start; }
+      #rcpt .r4 span { min-width: 0; overflow-wrap: anywhere; }
+      #rcpt .r4 span:nth-child(n+2) { text-align: right; white-space: nowrap; }
+      #rcpt .r4.th { grid-template-columns: minmax(0,1fr) 5.2em 5.2em 4.6em; font-size: 0.62em; }
+      #rcpt .r4.th span { overflow-wrap: normal; }
       #rcpt .th { font-size: 0.85em; border-bottom: 2px solid #000; }
     }
   </style>
@@ -1352,7 +1354,7 @@
       setTimeout(() => window.print(), 80);
     }
 
-    // dev33: ဘောင်ချာနံပါတ် AGS 001.. — ပထမဆုံး print မှာ သတ်မှတ်၊ ပြန်ထုတ်ရင် မပြောင်း
+    // dev34: ဘောင်ချာနံပါတ် AGS 001.. — ပထမဆုံး print မှာ သတ်မှတ်၊ ပြန်ထုတ်ရင် မပြောင်း
     async function billNo(s) {
       let no = s.billNo || 0, found = false;
       await run(['sales'], 'readwrite', t => {
@@ -1370,6 +1372,15 @@
       s.billNo = no;
       return no;
     }
+
+    // dev34: လိုဂိုကို app ဖွင့်ကတည်းက ယူထား (print ချိန်မှာ မစောင့်ရ)
+    let logoData = 'logo.png';
+    fetch('logo.png').then(r => r.ok ? r.blob() : null).then(b => {
+      if (!b) return;
+      const f = new FileReader();
+      f.onload = () => { logoData = f.result; };
+      f.readAsDataURL(b);
+    }).catch(() => {});
 
     async function printSale(s) {
       let no = '';
@@ -1411,11 +1422,11 @@
       }
 
       const phone = s.cust ? ((customers().find(c => c.key === ck(s.cust)) || {}).phone || '') : '';
-      const row3 = (x, y, z, cls) => h('div', { class: 'r3' + (cls ? ' ' + cls : '') }, h('span', {}, x), h('span', {}, y), h('span', {}, z));
+      const row4 = (a, b, c, d, cls) => h('div', { class: 'r4' + (cls || '') }, h('span', {}, a), h('span', {}, b), h('span', {}, c), h('span', {}, d));
       const logo = h('img', { class: 'lg', alt: 'AUNG Gas Solutions', style: 'width:' + (rc.logo || 60) + '%' });
       // လိုဂို မဖွင့်နိုင်ရင် စာသားနဲ့ အစားထိုး
       logo.addEventListener('error', () => logo.replaceWith(h('div', { class: 'c big' }, 'AUNG Gas Solutions')));
-      logo.src = 'logo.png';
+      logo.src = logoData;
 
       R.replaceChildren(
         logo,
@@ -1428,12 +1439,10 @@
         s.delivBy ? line('Delivery', s.delivBy) : '',
         s.tag ? line('အမှတ်အသား', s.tag) : '',
         h('div', { class: 'dd' }),
-        h('div', { class: 'nm' }, 'ပစ္စည်း'),
-        row3('အရေအတွက်', 'ဈေးနှုန်း', 'ပမာဏ', 'th'),
-        ...s.lines.map((l, i) => h('div', { class: 'it' },
-          h('div', { class: 'nm' }, (i + 1) + '. ' + l.name),
-          row3(l.qty + ' ' + l.unit, l.foc ? '-' : Math.round(l.price).toLocaleString('en-US'), l.foc ? 'FOC' : Math.round(amt(l)).toLocaleString('en-US'))
-        )),
+        row4('ပစ္စည်းအမည်', 'အရေအတွက်', 'ဈေးနှုန်း', 'သင့်ငွေ', ' th'),
+        ...s.lines.map((l, i) => row4((i + 1) + '. ' + l.name, l.qty + ' ' + l.unit,
+          l.foc ? '-' : Math.round(l.price).toLocaleString('en-US'),
+          l.foc ? 'FOC' : Math.round(amt(l)).toLocaleString('en-US'))),
         s.repairNote ? h('div', { class: 'c', style: 'font-size:0.9em;margin-top:4px' }, '🔧 ' + s.repairNote) : '',
         h('div', { class: 'ss' }),
         ...(discOf(s) > 0
@@ -1450,7 +1459,8 @@
       // လိုဂိုပုံ ဖွင့်ပြီးမှ print (အများဆုံး ၂ စက္ကန့် စောင့်)
       let done = false;
       const go = () => { if (done) return; done = true; setTimeout(() => window.print(), 80); };
-      if (logo.complete) go(); else { logo.addEventListener('load', go); logo.addEventListener('error', go); setTimeout(go, 2000); }
+      logo.decode().then(go, go);
+      setTimeout(go, 4000);
     }
 
     function printO2RentalReceipt(r, retInfo = null) {
@@ -3827,7 +3837,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
     // =========================================================================
     // 6. TAB 5: ဒေတာ
     // =========================================================================
-    const APP_VER = 'v24-s67-dev33 (money-out total)';
+    const APP_VER = 'v24-s67-dev34 (money-out total)';
     const STORES = ['products', 'sales', 'gasEv', 'pays', 'stk', 'cf', 'meta'];
     const saveBlob = (name, blob) => {
       const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name });
@@ -4159,7 +4169,7 @@ try { await put('products', { ...upd, priceUpdatedAt: Date.now(), at: Date.now()
       if (!tgToken || !tgChat) return { left: true, bad: ['Telegram မသတ်မှတ်ရသေးပါ'] };
       const bad = [];
       let netFail = false;
-      // dev33: မပို့ခင် "ကျန်" ကို အရင်သိမ်း (ပို့နေတုန်း app ပိတ်မိလည်း မပျောက်)
+      // dev34: မပို့ခင် "ကျန်" ကို အရင်သိမ်း (ပို့နေတုန်း app ပိတ်မိလည်း မပျောက်)
       const save = async v => { tgPending = v; try { await put('meta', { k: 'tgPending', v: v || '' }); } catch (e) {} };
       await save(p);
       if (p.rep) {
